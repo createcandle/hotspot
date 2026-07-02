@@ -22,6 +22,8 @@
             this.launched = false;
             this.cable_needed = false;
 
+			this.busy_getting_latest = false;
+
 			fetch(`/extensions/${this.id}/views/content.html`)
 	        .then((res) => res.text())
 	        .then((text) => {
