@@ -26,11 +26,9 @@
   "name": "Hotspot",
   "options": {
     "default": {
-	  "Country":"Netherlands",
-	  "Time server": true,
-	  "Multicast relay": false,
 	  "Use blocklist": true,
-	  "Allow blocklist updating": true,
+	  "Blocklist update frequency": 3,
+	  "Skip restarting dnsmasq": false,
       "Debugging": false
     },
     "schema": {
@@ -39,12 +37,14 @@
           "description": "Enabling this offers additional built-in protection against behaviour tracking of your devices. This is done by blocking access to specific data collection servers that companies may use to, for example, creating advertising profiles (or worse). This is based on lists with IP addresses of such servers.",
           "type": "boolean"
         },
-        "Allow blocklist updating": {
-          "description": "If you have enabled the use of blocklists, then this addon can also attempt to keep those lists up-to-date. If you enable this feature it will attempt to download the latest versions of (some of) these blocklists once every 3 days. Specifically it will download the blocklists by Steven Black from Github.com. For licence information and other details visit https://github.com/StevenBlack/hosts",
-          "type": "boolean"
+        "Blocklist update frequency": {
+          "description": "If you have enabled the use of blocklists, then this addon can also attempt to keep those lists up-to-date. By default this feature it will attempt to download the latest versions of (some of) these blocklists once every 3 days, but you can change this to the number of days you prefer. Specifically it will download the blocklists by Steven Black from Github.com. For licence information and other details visit https://github.com/StevenBlack/hosts",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30
         },
-        "Time server": {
-          "description": "Deprecated. Your devices may want to incessantly ask for the time to various time servers, effectively revealing your IP address to those server. If you enable this option, all those requests will be handled by this server intead, through some redirection.",
+        "Skip restarting dnsmasq": {
+          "description": "Advanced. Normally the addon will force dnsmasq to restart when it itself starts, so that all devices will need to re-connect and the addon can then grab an accurate list of connected devices. But you can disable this behaviour here.",
           "type": "boolean"
         },
         "Debugging": {
@@ -57,7 +57,7 @@
     }
   },
   "short_name": "hotspot",
-  "version": "0.2.15",
+  "version": "0.3.0",
   "web_accessible_resources": [
     "css/*.css",
     "images/*.svg",

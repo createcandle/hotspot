@@ -38,13 +38,6 @@
 	        .catch((e) => console.error('Failed to fetch content:', e));
 	    }
 
-		
-		/*
-		hide(){
-			clearInterval(this.interval);
-			this.view.innerHTML = "";
-		}
-		*/
 		hide() {
 			//console.log("hotspot hide called");
 			try{
@@ -54,7 +47,7 @@
 				}
                 
 			}
-			catch(e){
+			catch(err){
 				//console.log("no interval to clear? " + e);
 			}
             this.interval = null;
@@ -68,7 +61,10 @@
                 
 			}
             catch(err){
-                console.error("hotspot: caught error in hide: ", err);
+				if(this.debug){
+					 console.error("hotspot: caught error in hide: ", err);
+				}
+               
             }
 		}
 		
@@ -102,7 +98,7 @@
 			
 			
 			const list = document.getElementById('extension-hotspot-list');
-			const pre = document.getElementById('extension-hotspot-response-data');
+			//const pre = document.getElementById('extension-hotspot-response-data');
             const blocklist = document.getElementById('extension-hotspot-blocklist');
 
             //console.log("blocklist:");
@@ -146,9 +142,11 @@
                     this.aborted = true;
                     document.getElementById('extension-hotspot-abort-message').innerText = "Launch was aborted ";
                     
-		        }).catch((e) => {
-		  			//console.log("Error sending abort command: " + e.toString());
-					document.getElementById('extension-hotspot-abort-message').innerText = "Error sending abort command: " + e.toString();
+		        }).catch((err) => {
+		  			if(this.debug){
+						console.error("hotspot debug: caught error sending abort command: ", err);
+					}
+					//document.getElementById('extension-hotspot-abort-message').innerText = "Error sending abort command: " + err.toString();
 		        });
                 
 			});
@@ -158,7 +156,7 @@
             // Launch button
 			document.getElementById('extension-hotspot-launch-button').addEventListener('click', (event) => {
 				if(this.debug){
-                    console.log("launch now button clicked");
+                    console.log("hotspot debug: launch now button clicked");
                 }
                 
 		        window.API.postJson(
@@ -167,7 +165,7 @@
 
 		        ).then((body) => {
                     if(this.debug){
-                        console.log("launch now response:", body);
+                        console.log("hotspot debug: launch now response:", body);
                     }
 					
                     this.aborted = true;
@@ -176,7 +174,7 @@
                     
 		        }).catch((e) => {
 		  			//console.log("Error sending abort command: " + e.toString());
-					document.getElementById('extension-hotspot-abort-message').innerText = "Error sending abort command: " + e.toString();
+					//document.getElementById('extension-hotspot-abort-message').innerText = "Error sending abort command: " + e.toString();
 		        });
                 
 			});
@@ -196,13 +194,20 @@
       				).then((body) => { 
       					//console.log("update permission reaction: ");
       					//console.log(body); 
-      					if( body['state'] != true ){
-      						pre.innerText = body['message'];
+      					if( typeof body['state'] == 'boolean' && typeof body['message'] == 'string' && body['state'] != true ){
+							if(this.debug){
+								console.error("hotspot debug: set_permissions returned a false state.  body['message']: ", body['message']);
+								//pre.innerText = body['message'];
+							}
+      						
       					}
 
-      				}).catch((e) => {
-      					//console.log("hotspot: error in dropdown permissions handler");
-      					pre.innerText = e.toString();
+      				}).catch((err) => {
+      					if(this.debug){
+							console.error("hotspot debug: caught error calling set_permissions: ", err);
+							//pre.innerText = err.toString();
+						}
+      					
       				});
   
                   
@@ -231,28 +236,31 @@
           					{'action':'remove_from_master_blocklist','domain':target.dataset.domain}
           				).then((body) => { 
                             if(this.debug){
-          					    console.log("hotspot debug: remove from blocklist response: ", body);
+          					    console.log("hotspot debug: remove from blocklist response body: ", body);
                             }
           					//console.log(body); 
           					if( body['state'] != true ){
-          						pre.innerText = body['message'];
-                              }
-                              else{
-                                  //console.log("should remove from list: " + target.dataset.domain);
-                                  //this.get_latest();
+          						if(this.debug){
+									//pre.innerText = body['message'];
+								}
+                            }
+                            else{
+                                //console.log("should remove from list: " + target.dataset.domain);
+                                //this.get_latest();
                                 
-                                  const blocklist_children = document.getElementById("extension-hotspot-blocklist").children;
-                                  for (var i = 0; i < blocklist_children.length; i++) {
-                                      var child = blocklist_children[i];
-                                      if( child.dataset.domain == target.dataset.domain ){
-                                          document.getElementById("extension-hotspot-blocklist").removeChild(child);
-                                      }    
-                                  }
-                              }
+                                const blocklist_children = document.getElementById("extension-hotspot-blocklist").children;
+                                for (var i = 0; i < blocklist_children.length; i++) {
+                                    var child = blocklist_children[i];
+                                    if( child.dataset.domain == target.dataset.domain ){
+                                    	document.getElementById("extension-hotspot-blocklist").removeChild(child);
+                                    }    
+                                }
+                            }
 
           				}).catch((err) => {
-          					console.error("hotspot: error in remove from blocklist handler: ", err);
-
+          					if(this.debug){
+								console.error("hotspot debug: caught error in remove from blocklist handler: ", err);
+							}
           				});
                     }
                 }
@@ -322,7 +330,7 @@
 				
 				if(typeof body.nmcli_installed == 'boolean' && body.nmcli_installed == true){
                     if(this.debug){
-                        console.log("hotspot debug: nmcli_installed is true ");
+                        console.log("hotspot debug: nmcli_installed is true");
                     }
 					this.launched = true;
 					
@@ -362,7 +370,7 @@
 		                        }
 						    }
 						}
-				
+						
                         // Create the interval for the countdown timer
                         if(this.interval == null){
                 			this.interval = setInterval(function(){
@@ -398,15 +406,17 @@
     			
                 
                 
-	        }).catch((e) => {
-	  			//console.log("Error sending abort command: " + e.toString());
-				document.getElementById('extension-hotspot-abort-message').innerText = "Hotspot: Error getting init data: " + e.toString();
-                console.log("Hotspot: Error getting init data: " + e.toString());
+	        }).catch((err) => {
+                if(this.debug){
+					console.error("Hotspot debug: caught error getting init data: ", err);
+				}
                 if(document.getElementById('extension-hotspot-connection-error') != null){
                     document.getElementById('extension-hotspot-connection-error').classList.remove('extension-hotspot-hidden');
                 }
                 else{
-                    console.log("Hotspot: error, could not even show the connection error");
+                    if(this.debug){
+						console.error("Hotspot debug: getting init data: could not even show the connection error");
+					}
                 }
                 
                 setTimeout(() => {
@@ -426,18 +436,18 @@
         
         
         get_latest(){
-            if(this.debug){
-				console.log("hotspot debug: in get_latest");
+            if(this.debug && location.pathname == '/extensions/hotspot'){
+				console.log("hotspot debug: in get_latest.   this.busy_getting_latest: ", this.busy_getting_latest);
 			}
             const main_view = document.getElementById('extension-hotspot-view');
-            const pre = document.getElementById('extension-hotspot-response-data');
+            //const pre = document.getElementById('extension-hotspot-response-data');
 			
 			// hotspot_connected_devices
 			
             try{
 		  		// Get list of items
-				if(this.attempts < 3){
-					this.attempts++;
+				if(this.busy_getting_latest == false){
+					this.busy_getting_latest = true;
 					//console.log(this.attempts);
 					//console.log("calling")
 			        window.API.postJson(
@@ -445,7 +455,7 @@
 					    {'action':'latest'}
 
 			        ).then((body) => {
-						if(this.debug){
+						if(this.debug && location.pathname == '/extensions/hotspot'){
                             console.log("Hotspot debug: Python API /latest result:\n", body);
 						}
                         
@@ -455,7 +465,9 @@
 							this.animals = body['animals'];
                             this.protected_animals_count = body['protected_animals_count'];
                             this.master_blocklist = body['master_blocklist'];
-                            pre.innerText = body['message'];
+                            if(this.debug){
+								//pre.innerText = body['message'];
+							}
                             this.seconds = body['seconds'];								
 							
                             this.regenerate_items();
@@ -463,27 +475,33 @@
 						}
 						else{
 							//console.log("not ok response while getting items list");
-							pre.innerText = body['update'];
+							//pre.innerText = body['update'];
 						}
 
-			        }).catch((e) => {
+						this.busy_getting_latest = false;
+
+			        }).catch((err) => {
 			  			if(this.debug){
-							console.log("Hotspot debug: error getting latest: " + e.toString());
+							console.error("Hotspot debug: caught error getting latest: ", err);
+							//pre.innerText = "Loading items failed - connection error";
 						}
-						//console.log(e);
-						pre.innerText = "Loading items failed - connection error";
+						
 						this.attempts = 0;
+						this.busy_getting_latest = false;
 			        });	
 				}
 				else{
-					pre.innerText = "Lost connection.";
+					if(this.debug){
+						//pre.innerText = "Lost connection?";
+					}
 				}
                 
 			}
             catch(err){ 
                 if(this.debug){
-					console.log("Hotspot debug: polling error: ", err);
+					console.log("Hotspot debug: caught error in get_latest (polling): ", err);
 				}
+				this.busy_getting_latest = false;
             }
             
         }
@@ -495,7 +513,7 @@
 				{'action':'get_hotspot_password'}
 			).then((body) => { 
 				if(this.debug){
-					console.log("get_hotspot_password: response body: ", body);
+					console.log("hotspot debug: get_hotspot_password: response body: ", body);
 				}
 				if(typeof body['value'] == 'string'){
 					const hotspot_password_el = this.view.querySelector('#extension-hotspot-password');
@@ -509,7 +527,9 @@
 				}
 
 			}).catch((err) => {
-				console.error("hotspot: get_hotspot_password: caught error: ", err);
+				if(this.debug){
+					console.error("hotspot debug: get_hotspot_password: caught error: ", err);
+				}
 			});
 		}
 	
@@ -522,7 +542,7 @@
 	    regenerate_items(){
             try {
                 //console.log("inn regenerate_items");
-    			const pre = document.getElementById('extension-hotspot-response-data');
+    			//const pre = document.getElementById('extension-hotspot-response-data');
     			const list = document.getElementById('extension-hotspot-list');
     			const original = document.getElementById('extension-hotspot-original-item');
                 const original_domain_item = document.getElementById('extension-hotspot-original-domain-item');
@@ -550,7 +570,7 @@
                 // domain
                 
 
-                //domain_clone.querySelectorAll( '.extension-hotspot-domain-domain' )[0].appendChild(s);
+                //domain_clone.querySelector('.extension-hotspot-domain-domain').appendChild(s);
                 
                 //console.log(this.animals[mac]['domains'][domain]);
                 //console.log(this.animals[mac]['domains'][domain]['timestamps']);
@@ -568,9 +588,9 @@
                 //var q = document.createElement("span");
                 //var q = document.createTextNode(this.animals[mac]['domains'][domain]['timestamps'].length);
                 //q.appendChild(w);
-                //domain_clone.querySelectorAll( '.extension-hotspot-domain-count' )[0].appendChild(q);
+                //domain_clone.querySelector('.extension-hotspot-domain-count').appendChild(q);
 
-				//clone.querySelectorAll( '.extension-hotspot-domains' )[0].appendChild(domain_clone);
+				//clone.querySelector('.extension-hotspot-domains').appendChild(domain_clone);
                 
                 //const select_options = ['blocked','allowed'];
                 //var select = document.createElement("select");
@@ -616,7 +636,7 @@
 				
 			  	//});
                 
-                //domain_clone.querySelectorAll( '.extension-hotspot-domain-permission' )[0].appendChild(select);
+                //domain_clone.querySelector('.extension-hotspot-domain-permission').appendChild(select);
             
             
             
@@ -675,24 +695,34 @@
                             s.appendChild(t);
                             
                             const selector_name = '.extension-hotspot-' + info;
-                            var target_element = clone.querySelectorAll( selector_name )[0];
+                            var target_element = clone.querySelector( selector_name );
                             target_element.appendChild(s);
                         }
-                        else if( info == 'ip' ){
+                        else if( info == 'ip'){
                             var a = document.createElement("a");
                             a.classList.add('extension-hotspot-ip-link');
-                            const url = window.location.href;
-                            a.href = url.split("/")[0] + '//' + this.animals[mac][info]
-                            var h = document.createTextNode(this.animals[mac][info]);
-                            a.appendChild(h);
+                            a.href = location.protocol + '//' + this.animals[mac][info]
+                            a.textContent = this.animals[mac][info];
                             
-                            const selector_name = '.extension-hotspot-' + info;
-                            var target_element = clone.querySelectorAll( selector_name )[0];
-                            target_element.appendChild(a);
+                            var target_element = clone.querySelector('.extension-hotspot-ip');
+							if(target_element){
+								target_element.appendChild(a);
+							}
+                            
+                        }
+						else if( info == 'ip6'){
+                            var a = document.createElement("a");
+                            a.classList.add('extension-hotspot-ip-link');
+                            a.href = location.protocol + '//[' + this.animals[mac][info] + ']';
+							a.textContent = this.animals[mac][info];
+                            var target_element = clone.querySelector('.extension-hotspot-ip');
+                            if(target_element){
+								target_element.appendChild(a);
+							}
                         }
                         else if(info == 'protected'){
-                            clone.querySelectorAll( '.extension-hotspot-domains' )[0].innerHTML = '<p class="extension-hotspot-privacy-warning">This device has connected to so many domains that it may be a laptop, tablet or mobile phone. To safeguard privacy its connection log will not be shown.</p>';
-                            clone.querySelectorAll( '.extension-hotspot-item-clear-button' )[0].remove();
+                            clone.querySelector('.extension-hotspot-domains').innerHTML = '<p class="extension-hotspot-privacy-warning">This device has connected to so many domains that it may be a laptop, tablet or mobile phone. To safeguard privacy its connection log will not be shown.</p>';
+                            clone.querySelector('.extension-hotspot-item-clear-button').remove();
                             
                         }
                         else if(info == 'domains'){
@@ -715,7 +745,7 @@
                                     //var s = document.createElement("span");
                                     var s = document.createTextNode(domain);
                                     //s.appendChild(t);
-                                    domain_clone.querySelectorAll( '.extension-hotspot-domain-domain' )[0].appendChild(s);
+                                    domain_clone.querySelector('.extension-hotspot-domain-domain').appendChild(s);
                                     
                                     //console.log(this.animals[mac]['domains'][domain]);
                                     //console.log(this.animals[mac]['domains'][domain]['timestamps']);
@@ -731,9 +761,9 @@
                                     //var q = document.createElement("span");
                                     var q = document.createTextNode(this.animals[mac]['domains'][domain]['timestamps'].length);
                                     //q.appendChild(w);
-                                    domain_clone.querySelectorAll( '.extension-hotspot-domain-count' )[0].appendChild(q);
+                                    domain_clone.querySelector('.extension-hotspot-domain-count').appendChild(q);
 
-                					clone.querySelectorAll( '.extension-hotspot-domains' )[0].appendChild(domain_clone);
+                					clone.querySelector('.extension-hotspot-domains').appendChild(domain_clone);
                                     
                                     const select_options = ['blocked','allowed'];
                                     var select = document.createElement("select");
@@ -777,22 +807,26 @@
 	                						).then((body) => { 
 	                							//console.log("update permission reaction: ");
 	                							//console.log(body); 
-	                							if( body['state'] != true ){
+	                							if(typeof body['state'] == 'boolean' && body['state'] != true ){
 	                								//pre.innerText = body['message'];
-													console.error("update_permission returned untrue.  body: ", body);
+													if(this.debug){
+														console.error("hotspot debug: update_permission returned untrue.  body: ", body);
+													}
 	                							}
 	
 	                						}).catch((err) => {
-	                							console.error("hotspot: error in save items handler: ", err);
+	                							if(this.debug){
+													console.error("hotspot debug: caught error in save items handler: ", err);
+												}
 	                							//pre.innerText = e.toString();
 	                						});
 										}
 									});
 									
-                                    domain_clone.querySelector( '.extension-hotspot-domain-permission' ).appendChild(select);
+                                    domain_clone.querySelector('.extension-hotspot-domain-permission').appendChild(select);
                                     
                                     /*
-                					const permission_select = clone.querySelectorAll('.extension-hotspot-domains-permission-select')[0];
+                					const permission_select = clone.querySelector('.extension-hotspot-domains-permission-select');
                                     //console.log("adding change event listener to dropdown:");
                                     //console.log(permission_select);
                 					permission_select.addEventListener('click', (event) => {
@@ -823,12 +857,12 @@
                 							//console.log("update permission reaction: ");
                 							//console.log(body); 
                 							if( body['state'] != true ){
-                								pre.innerText = body['message'];
+                								//pre.innerText = body['message'];
                 							}
 
                 						}).catch((e) => {
                 							//console.log("hotspot: error in save items handler");
-                							pre.innerText = e.toString();
+                							//pre.innerText = e.toString();
                 						});
 					
 					
@@ -838,7 +872,7 @@
                                     
                                 });
                             }
-                            catch(e){
+                            catch(err){
                                 //console.log("Error while creating domains list: ");
                                 //console.log(e);
                             }
@@ -853,7 +887,7 @@
                     
                     
 					// Add delete button click event
-					const clear_button = clone.querySelectorAll('.extension-hotspot-item-clear-button')[0];
+					const clear_button = clone.querySelector('.extension-hotspot-item-clear-button');
                     if(clear_button){
     					clear_button.addEventListener('click', (event) => {
                         
@@ -868,15 +902,17 @@
         							//console.log("clear item reaction: ");
         							//console.log(body);
         							if( body['state'] != true ){
-        								pre.innerText = body['message'];
+        								//pre.innerText = body['message'];
         							}
                                     else{
                                         this.get_latest();
                                     }
 
-        						}).catch((e) => {
-        							//console.log("hotspot: error in clear device handler");
-        							pre.innerText = e.toString();
+        						}).catch((err) => {
+        							if(this.debug){
+										console.log("hotspot debug: caught error in clear device handler: ", err);
+        								//pre.innerText = err.toString();
+									}
         						});
                         
                             }
@@ -898,7 +934,7 @@
                     
                     
 					// Add delete button click event
-					const delete_button = clone.querySelectorAll('.extension-hotspot-item-delete-button')[0];
+					const delete_button = clone.querySelector('.extension-hotspot-item-delete-button');
 					delete_button.addEventListener('click', (event) => {
                         
                         if (confirm('Delete/Reset the record of this device\'s activities? This will not affect which servers are blocked in the blocklist.')) {
@@ -911,16 +947,21 @@
     						).then((body) => { 
     							//console.log("delete item reaction: ");
     							//console.log(body);
-    							if( body['state'] != true ){
-    								pre.innerText = body['message'];
+    							if( typeof body['state'] == 'boolean' && body['state'] != true ){
+    								if(this.debug){
+										console.error("hotspot debug: delete return false state");
+										//pre.innerText = body['message'];
+									}
     							}
                                 else{
                                     this.get_latest();
                                 }
 
-    						}).catch((e) => {
-    							//console.log("hotspot: error in delete device handler");
-    							pre.innerText = e.toString();
+    						}).catch((err) => {
+    							if(this.debug){
+									console.log("hotspot debug: caught error in delete device handler: ", err);
+    								//pre.innerText = err.toString();
+								}
     						});
                         
                         }
@@ -942,8 +983,8 @@
                     
 					/*
 					clone.classList.add('extension-hotspot-type-' + type);
-					//clone.querySelectorAll('.extension-hotspot-type' )[0].classList.add('extension-hotspot-icon-' + type);
-					clone.querySelectorAll('.extension-hotspot-sentence' )[0].innerHTML = sentence;
+					//clone.querySelector('.extension-hotspot-type' ).classList.add('extension-hotspot-icon-' + type);
+					clone.querySelector('.extension-hotspot-sentence' ).innerHTML = sentence;
 
 					var time_output = "";
 				
@@ -985,7 +1026,7 @@
 
 					}
 
-					clone.querySelectorAll('.extension-hotspot-time' )[0].innerHTML = time_output;
+					clone.querySelector('.extension-hotspot-time' ).innerHTML = time_output;
 				    */
 					document.getElementById('extension-hotspot-list').append(clone);
 				}); // end of looping over items
@@ -1013,7 +1054,7 @@
         sort_items(type){
             //console.log("in sort_items. Type = " + type);
             const sortChildren = ({ container, childSelector, getScore }) => {
-              const items = [...container.querySelectorAll(childSelector)];
+              const items = [...container.querySelector(childSelector)];
 
               items
                 .sort((a, b) => getScore(b) - getScore(a))
@@ -1023,7 +1064,7 @@
             if(type == 'count'){
                 //console.log("sort type is count");
                 
-                document.querySelectorAll('.extension-hotspot-domains').forEach(function(node) {
+                document.querySelector('.extension-hotspot-domains').forEach(function(node) {
                     //console.log(node);
                     sortChildren({
                       container: node,
@@ -1049,11 +1090,7 @@
             }
 
             
-            
         }
-        
-        
-        
         
         
 	}

@@ -9,6 +9,7 @@ import socket
 import random
 import string
 import requests
+import ipaddress
 from requests.adapters import HTTPAdapter
 import subprocess
 
@@ -25,13 +26,35 @@ def get_own_mac(interface):
   
 def get_own_hostname():
     try:
+        hostname_check = run_command('hostname')
+        if isinstance(hostname_check,str):
+            hostname_check = hostname_check.rstrip().strip()
+
+        if isinstance(hostname_check,str) and hostname_check != "":
+            return hostname_check
+        else:
+            if os.path.isfile('/boot/firmware/hostname.txt'):
+                hostname_check = run_command('cat /boot/firmware/hostname.txt')
+                if isinstance(hostname_check,str):
+                    hostname_check = hostname_check.rstrip().strip()
+                    if hostname_check != "":
+                        return hostname_check
+    except Exception as ex:
+        print("\ncaught ERROR in get_own_hostname: ", ex)
+    
+    print("\nERROR: util: get_own_hostname: failed to find hostname, defaulting to 'candle'")
+    return 'candle'
+
+    """
+    try:
         hostname = subprocess.check_output(['hostname'])
         hostname = hostname.decode("utf-8")
         hostname = hostname.replace("\n","")
         return hostname
     except Exception as ex:
-        print("Error while checking own hostname! Will default to 'gateway'. Error was: " + str(ex) )
+        print("\ncaught ERROR while checking own hostname! Will default to 'candle'. Error was: " + str(ex) )
         return "candle"
+    """
 
 
 def get_own_ip():
@@ -50,26 +73,80 @@ def get_own_ip():
 
 def extract_mac(line):
     p = re.compile(r'(?:[0-9a-fA-F]:?){12}')
-    return str(re.findall(p, line)[0])
+    new_macs_array = re.findall(p, line)
+    if len(new_macs_array):
+        return str(new_macs_array[0])
+    else:
+        return None
+    
 
 
 def extract_ip(line):
     #p = re.compile(r"((25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)([ (\[]?(\.|dot)[ )\]]?(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)){3})")
     p = re.compile(r'(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})')
-    return str(re.findall(p, line)[0])
+    new_ips_array = re.findall(p, line)
+    if len(new_ips_array):
+        return str(new_ips_array[0])
+    else:
+        return None
+
+def extract_ip6(line):
+    ip6_addresses = re.findall(r'(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|::(?:[0-9a-fA-F]{1,4}:){0,6}[0-9a-fA-F]{1,4}|[0-9a-fA-F]{1,4}::(?:[0-9a-fA-F]{1,4}:){0,5}[0-9a-fA-F]{1,4}', str(line))
+    if len(ip6_addresses):
+        if valid_ip6(str(ip6_addresses[0])):
+            return str(ip6_addresses[0])
+        elif len(ip6_addresses[0]) and valid_ip6(str(ip_addresses[0][0])):
+            #print("extract_ip6: two layers deep")
+            return str(ip6_addresses[0][0])
+    return None
+
+def extract_any_ip(line):
+    ip4 = extract_ip(line)
+    if ip4 == None:
+        return extract_ip6(line)
+    else:
+        return ip4
 
 
-def valid_ip(ip):
-    return ip.count('.') == 3 and \
-        all(0 <= int(num) < 256 for num in ip.rstrip().split('.')) and \
-        len(ip) < 16 and \
-        all(num.isdigit() for num in ip.rstrip().split('.'))
+
+def valid_ip(ip=None):
+    valid = False
+    if isinstance(ip,str):
+        try:
+            if ip.count('.') == 3 and \
+                all(0 <= int(num) < 256 for num in ip.rstrip().split('.')) and \
+                len(ip) < 16 and \
+                all(num.isdigit() for num in ip.rstrip().split('.')):
+                valid = True
+        except Exception as ex:
+            #print("error in valid_ip: " + str(ex))
+            pass
+            
+    return valid
+
+def valid_ip6(value):
+    try:
+        ipaddress.IPv6Address(value)
+        return True
+    except ValueError:
+        return False
+    return False
+
+def valid_any_ip(value):
+    valid_ip4 = valid_ip(value)
+    if valid_ip4 == False:
+        return valid_ip6(value)
+    else:
+        return True
 
 
 def valid_mac(mac):
-    return mac.count(':') == 5 and \
-        all(0 <= int(num, 16) < 256 for num in mac.rstrip().split(':')) and \
-        not all(int(num, 16) == 255 for num in mac.rstrip().split(':'))
+    if isinstance(mac,str):
+        return mac.count(':') == 5 and \
+            all(0 <= int(num, 16) < 256 for num in mac.rstrip().split(':')) and \
+            not all(int(num, 16) == 255 for num in mac.rstrip().split(':'))
+    else:
+        return False
 
 
 def is_a_number(s):
@@ -142,8 +219,8 @@ def run_command(cmd, timeout_seconds=20):
             if p.stderr:
                 return "Error: " + str(p.stderr) # + '\n' + "Command failed"   #.decode('utf-8'))
 
-    except Exception as e:
-        print("Error running command: "  + str(e))
+    except Exception as ex:
+        print("\ncaught error in run_command: "  + str(ex))
 
 
 

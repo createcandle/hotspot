@@ -72,6 +72,7 @@ class HotspotAdapter(Adapter):
         self.running = True
         self.DEBUG = False
         self.DEV = False
+
         self.addon_name = 'hotspot'
         self.name = self.__class__.__name__ # HotspotAdapter
         #print("self.name = " + str(self.name))
@@ -83,7 +84,7 @@ class HotspotAdapter(Adapter):
         # Get initial audio_output options
         #self.audio_controls = get_audio_controls()
         #print("audio controls: " + str(self.audio_controls))
-        
+        self.persistent_data = {}
         self.child_pids = []
         
         self.nmcli_installed = False
@@ -107,9 +108,11 @@ class HotspotAdapter(Adapter):
         self.config_skip_network_check = False
         self.cable_needed = False
         self.protected_animals_count = 0 # how many devices are not shown because they are likely a laptop or phone
-        
+        self.should_save = False
+        self.skip_restarting_dnsmasq = False
+
         # blocklists
-        self.trackers_update_interval_seconds = 259200 # once every 3 days should be often enough
+        self.blocklist_update_interval_seconds = 259200   # once every 3 days (86400 * 3)
         
         #print("os.uname() = " + str(os.uname()))
 
@@ -119,6 +122,9 @@ class HotspotAdapter(Adapter):
         self.addon_path = os.path.join(self.user_profile['addonsDir'], self.addon_name)
         #self.dnsmasq_log_path = os.path.join(self.addon_path,"snips","response.wav")
         self.data_dir_path = os.path.join(self.user_profile['dataDir'], self.addon_name)
+        self.persistence_file_path = os.path.join(self.data_dir_path, 'persistence.json')
+
+        #deprecated
         self.hostapd_conf_file_path = os.path.join(self.data_dir_path, "hostapd.conf")
         self.dnsmasq_conf_file_path = os.path.join(self.data_dir_path, "dnsmasq.conf")
         self.dnsmasq_log_file_path = os.path.join(self.data_dir_path, "dnsmasq_log.conf")
@@ -134,13 +140,21 @@ class HotspotAdapter(Adapter):
         self.multicast_relay_file_path = os.path.join(self.addon_path, "multicast-relay.py")
         self.time_server_file_path = os.path.join(self.addon_path, "time_server.py")
         
-        self.candle_hotspot_password_file_path = '/boot/firmware/candle_hotspot_password.txt'
+        self.boot_path = '/boot'
+        if os.path.exists('/boot/firmware'):
+            self.boot_path = '/boot/firmware'
+
+        self.candle_hotspot_password_file_path = str(self.boot_path) + '/candle_hotspot_password.txt'
         
+        self.hotspot_net_number = None
+        if os.path.isfile(str(self.boot_path) + '/candle_hotspot_net_number.txt'):
+            hotspot_net_number_check = str(run_command('cat ' + str(self.boot_path) + '/candle_hotspot_net_number.txt')).rstrip()
+            if hotspot_net_number_check.isdigit():
+                self.hotspot_net_number = int(hotspot_net_number_check)
         
         self.previous_dnsmasq_now_lines_length = 0
         
         self.is_mac = False
-        # Ugly fix for issue with Candle 2.0.2.
         if sys.platform == 'darwin':
             print("RUNNING ON MAC OS")
             self.is_mac = True
@@ -150,11 +164,6 @@ class HotspotAdapter(Adapter):
         if str(hostapd_check).startswith('/') and str(hostapd_check).endswith('/hostapd'):
             self.hostapd_available = True    
             
-        
-        self.boot_path = '/boot'
-        if os.path.exists('/boot/firmware'):
-            self.boot_path = '/boot/firmware'
-        
         if os.path.isfile(self.boot_path + "/nohotspot.txt"):
             print("nohotspot.txt file spotted on SD card, so hotspot addon will not launch.")
             if self.nmcli_installed == False:
@@ -164,6 +173,8 @@ class HotspotAdapter(Adapter):
             print("candle_no_hotspot.txt file spotted on SD card, so hotspot addon will not launch.")
             if self.nmcli_installed == False:
                 return
+        
+        self.hotspot_enabled = os.path.isfile(self.boot_path + "/candle_hotspot.txt")
         
         # skip the 90 second wait a bit during development:
         jump45 = os.path.join(self.user_profile['addonsDir'], self.addon_name, "jump45")
@@ -202,41 +213,57 @@ class HotspotAdapter(Adapter):
                 #os.mkdir( self.dnsmasq_hosts_dir_path )
                 print("hosts directory did not exist, copied the built-in files")
         except:
-            print("Error: could not make sure data dir exists.")
+            print("Error: could not make sure data/hosts dir exists.")
 
 
-        # Get persistent data
-        try:
-            self.persistence_file_path = os.path.join(self.data_dir_path, 'persistence.json')
-            if self.DEBUG:
-                print("self.persistence_file_path = " + str(self.persistence_file_path))
-        except:
-            try:
-                print("setting persistence file path failed, will try older method.")
-                self.persistence_file_path = os.path.join(os.path.expanduser('~'), '.webthings', 'data', 'hotspot','persistence.json')
-            except:
-                print("Double error making persistence file path")
-                self.persistence_file_path = "/home/pi/.webthings/data/hotspot/persistence.json"
+        
         
         if self.DEBUG:
             print("Current working directory: " + str(os.getcwd()))
         
         first_run = False
         try:
-            with open(self.persistence_file_path) as f:
-                self.persistent_data = json.load(f)
-                if self.DEBUG:
-                    print("Persistence data was loaded succesfully.")
-                        
+            if os.path.isfile(str(self.persistence_file_path)):
+                with open(self.persistence_file_path) as f:
+                    self.persistent_data = json.load(f)
+                    if self.DEBUG:
+                        print("Persistence data was loaded succesfully.")
+            else:
+                first_run = True
+                unique_id = generate_random_string(4)
+                self.persistent_data = { 'unique_id':unique_id, 'animals':{}, 'ip_to_mac':{} }
         except Exception as ex:
             first_run = True
-            print("Could not load persistent data (if you just installed the add-on then this is normal): " + str(ex))
+            print("\ncaught error loading persistent data: " + str(ex))
             try:
                 unique_id = generate_random_string(4)
                 self.persistent_data = { 'unique_id':unique_id, 'animals':{}, 'ip_to_mac':{} }
             except Exception as ex:
                 print("Error creating initial persistence variable: " + str(ex))
         
+        try:
+            if 'unique_id' not in self.persistent_data: # to remember what the main hotspot server is, for satellites.
+                #print("unique_id was not in persistent data, adding it now.")
+                self.persistent_data['unique_id'] = generate_random_string(4)
+            if 'master_blocklist' not in self.persistent_data:
+                #print("master_blocklist was not in persistent data, adding it now.")
+                self.persistent_data['master_blocklist'] = []
+            if 'animals' not in self.persistent_data:
+                #print("animals was not in persistent data, adding it now.")
+                self.persistent_data['animals'] = {}
+            if 'ip_to_mac' not in self.persistent_data:
+                #print("ip_to_mac was not in persistent data, adding it now.")
+                self.persistent_data['ip_to_mac'] = {}
+            if 'last_trackers_update_time' not in self.persistent_data:
+                #print("last_trackers_update_time was not in persistent data, adding it now.")
+                self.persistent_data['last_trackers_update_time'] = 0
+                self.should_save = True
+            
+        except Exception as ex:
+            print("caught error fixing missing values in persistent data: " + str(ex))
+        
+
+
         self.mac = get_own_mac("wlan0")
         self.hostname = get_own_hostname()
         if self.DEBUG:
@@ -249,14 +276,13 @@ class HotspotAdapter(Adapter):
         self.name_server = "87.118.100.175" # German Privacy Foundation
         self.country_code = "NL"
         self.hotspot_name = "Candle"
-        self.hotspot_password = "iloveprivacy"
+        self.hotspot_password = "smarthome"
         self.ip_address = None
         
         if self.nmcli_installed == True:
             self.hotspot_password = ""
-        
-        
-        
+
+        # deprecated
         self.wifi_country_codes_table = {
                     "Algeria":"DZ",
                     "United States":"US",
@@ -373,25 +399,6 @@ class HotspotAdapter(Adapter):
         
         
         
-        try:
-            if 'unique_id' not in self.persistent_data: # to remember what the main hotspot server is, for satellites.
-                print("unique_id was not in persistent data, adding it now.")
-                self.persistent_data['unique_id'] = generate_random_string(4)
-            if 'master_blocklist' not in self.persistent_data:
-                print("master_blocklist was not in persistent data, adding it now.")
-                self.persistent_data['master_blocklist'] = []
-            if 'animals' not in self.persistent_data:
-                print("animals was not in persistent data, adding it now.")
-                self.persistent_data['animals'] = {}
-            if 'ip_to_mac' not in self.persistent_data:
-                print("ip_to_mac was not in persistent data, adding it now.")
-                self.persistent_data['ip_to_mac'] = {}
-            if 'last_trackers_update_time' not in self.persistent_data:
-                print("last_trackers_update_time was not in persistent data, adding it now.")
-                self.persistent_data['last_trackers_update_time'] = 0
-            
-        except Exception as ex:
-            print("caught error fixing missing values in persistent data: " + str(ex))
         
 
 		# LOAD CONFIG
@@ -415,8 +422,8 @@ class HotspotAdapter(Adapter):
             #self.manager_proxy.add_api_handler(self.api_handler)
             if self.DEBUG:
                 print("Extension API handler initiated")
-        except Exception as e:
-            print("Failed to start API handler (this only works on gateway version 0.10 or higher). Error: " + str(e))
+        except Exception as ex:
+            print("\ncaught ERROR starting API handler: ", ex)
         
             
         self.ssid = self.hotspot_name + " " + self.persistent_data['unique_id'] + "_nomap"
@@ -432,8 +439,8 @@ class HotspotAdapter(Adapter):
             if isinstance(actual_hotspot_ssid,str):
                 self.ssid = str(actual_hotspot_ssid).rstrip()
 
+        # Get DNS servers
         resolv_content = str(run_command('cat /etc/resolv.conf | grep nameserver'))
-        
         for line in resolv_content.splitlines():
             #print(line)
             if line.startswith("nameserver "):
@@ -441,7 +448,7 @@ class HotspotAdapter(Adapter):
                 self.name_server = self.name_server.replace("\n","")
                 if self.DEBUG:
                     print("name server from /etc/resolv.conf:  -->" + str(self.name_server) + "<--")
-            break
+                break
 
         #if self.DEBUG:
         #    print("self.persistent_data is now:")
@@ -481,7 +488,7 @@ class HotspotAdapter(Adapter):
             if self.DEBUG:
                 print("Hotspot thing created")
         except Exception as ex:
-            print("Could not create hotspot device: " + str(ex))
+            print("caught error creating hotspot device: " + str(ex))
 
 
         # Start the internal clock which is used to handle timers. It also receives messages from the notifier.
@@ -491,7 +498,13 @@ class HotspotAdapter(Adapter):
             self.t = threading.Thread(target=self.clock)
             self.t.daemon = True
             self.t.start()
-            pass
+            
+            if self.hotspot_enabled and self.skip_restarting_dnsmasq == False:
+                if self.DEBUG:
+                    print("Hotspot: force-restarting dnsmasq")
+                #os.system('sudo pkill -f dnsmasq')
+                os.system("sudo systemctl restart candle_hotspot.service")
+
         except Exception as ex:
             if self.DEBUG:
                 print("caught error starting the clock thread: ", ex)
@@ -499,7 +512,7 @@ class HotspotAdapter(Adapter):
         
         
         
-        # starting time server
+        # starting time server, deprecated
         
         hostapd_command = "sudo /usr/sbin/hostapd -B " + self.hostapd_conf_file_path
         time_server_command = "sudo python3 " + self.time_server_file_path + " 192.168.12.1 123"
@@ -520,27 +533,10 @@ class HotspotAdapter(Adapter):
         
 
 
-        
-
-            
-        #time.sleep(1.34)
-        
-        # Set thing to connected state
-        try:
-            #self.devices['hotspot'].connected = True
-            #self.devices['hotspot'].connected_notify(True)
-            pass
-        except Exception as ex:
-            print("Error setting device details: " + str(ex))
-            
-        #time.sleep(5.4) # Snips needs some time to start
-
-
-        #time.sleep(10)
-        
-        self.save_persistent_data()
+        #self.save_persistent_data()
         if self.DEBUG:
-            print("end of init")
+            print("init: self.hotspot_net_number: ", self.hotspot_net_number)
+            print("end of init\n")
 
             
         self.ready = True
@@ -580,6 +576,8 @@ class HotspotAdapter(Adapter):
                 
 
     def check_if_still_using_default_password(self):
+        if self.DEBUG:
+            print("in check_if_still_using_default_password")
         current_password = ''
         
         if self.nmcli_installed == True:
@@ -607,15 +605,16 @@ class HotspotAdapter(Adapter):
         unblock_countdown = 30
         while self.running:
             
-            
             #self.previous_dnsmasq_now
             
             dnsmasq_now_lines = []
             if os.path.exists('/run/dnsmasq_now.txt'):
                 try:
+                    #dnsmasq_now_lines = run_command('cat /run/dnsmasq_now.txt; rm /run/dnsmasq_now.txt')
                     with open('/run/dnsmasq_now.txt') as dnsmasq_now_f:
                         dnsmasq_now_lines = dnsmasq_now_f.readlines()
-                        os.remove('/run/dnsmasq_now.txt')
+                    os.system('sudo rm /run/dnsmasq_now.txt')
+                        #os.remove('/run/dnsmasq_now.txt')
                 except Exception as ex:
                     if self.DEBUG:
                         print("caught error opening /run/dnsmasq_now.txt: " + str(ex))
@@ -624,7 +623,7 @@ class HotspotAdapter(Adapter):
                 try:
                     with open('/home/pi/dnsmasq_now.txt') as dnsmasq_now_f:
                         dnsmasq_now_lines = dnsmasq_now_f.readlines()
-                        os.remove('/home/pi/dnsmasq_now.txt')
+                    os.remove('/home/pi/dnsmasq_now.txt')
                 except Exception as ex:
                     if self.DEBUG:
                         print("caught error opening /home/pi/dnsmasq_now.txt: " + str(ex))
@@ -653,9 +652,15 @@ class HotspotAdapter(Adapter):
                 if self.last_blocked_domain_countdown == 0:
                     self.devices['hotspot'].properties['blocked'].update(False)
             
+
+            if self.should_save:
+                self.should_save = False
+                self.save_persistent_data()
+
+
             #if self.DEBUG:
             #    print("unblock_countdown: " + str(unblock_countdown))
-                
+            
             unblock_countdown -= 1
             if unblock_countdown < 1:
                 unblock_countdown = 30
@@ -676,7 +681,7 @@ class HotspotAdapter(Adapter):
                 #os.system('/usr/sbin/rfkill unblock wifi')
                     
                 if self.updating_blocklists_allowed == True:
-                    if time.time() - self.trackers_update_interval_seconds > self.persistent_data['last_trackers_update_time']:
+                    if time.time() - self.blocklist_update_interval_seconds > self.persistent_data['last_trackers_update_time']:
                         self.update_blocklists()
             
             time.sleep(1)        
@@ -695,7 +700,7 @@ class HotspotAdapter(Adapter):
     def add_from_config(self):
         """Attempt to add all configured devices."""
         
-        store_updated_settings = False
+        #store_updated_settings = False
         
         try:
             database = Database('hotspot')
@@ -722,9 +727,25 @@ class HotspotAdapter(Adapter):
             print("-Debugging was in config")
             self.DEBUG = bool(config['Debugging'])
             if self.DEBUG:
-                print("Debugging enabled")        
+                print("Debugging enabled")
+
+
+        if 'Use blocklist' in config:
+            self.use_blocklists = bool(config['Use blocklist']) 
+            if self.DEBUG:
+                print("-Blocklist preference was in config, and is now set to: " + str(self.use_blocklists))
+
+        if 'Blocklist update frequency' in config:
+            self.blocklist_update_interval_seconds = int(config['Use blocklist']) * 86400
+            if self.DEBUG:
+                print("-Blocklist update frequency preference was in config, and self.blocklist_update_interval_seconds now set to: " + str(self.blocklist_update_interval_seconds))
+
+        if 'Skip restarting dnsmasq' in config:
+            self.skip_restarting_dnsmasq = bool(config['Skip restarting dnsmasq']) 
+            if self.DEBUG:
+                print("-Skip restarting dnsmasq preference was in config, and is now set to: " + str(self.skip_restarting_dnsmasq))
         
-        
+        """
         try:
             # Store the settings that were changed by the add-on.
             if store_updated_settings:
@@ -742,10 +763,16 @@ class HotspotAdapter(Adapter):
                         print("Stored overridden preferences into the database")
         except Exception as ex:
             print("Error! Failed to store overridden settings in database: " + str(ex))
+        """
+
         
         
         
-        # Hotspot name
+
+
+
+        
+        # Hotspot name, Deprecated
         try:
             if 'Hotspot name' in config:
                 if self.DEBUG:
@@ -754,8 +781,7 @@ class HotspotAdapter(Adapter):
         except Exception as ex:
             print("Error loading hotspot name from config: " + str(ex))
         
-
-        # Hotspot password
+        # Hotspot password, Deprecated
         try:
             if 'Hotspot password' in config and self.nmcli_installed == False:
                 if self.DEBUG:
@@ -764,7 +790,7 @@ class HotspotAdapter(Adapter):
         except Exception as ex:
             print("Error loading password from config: " + str(ex))
 
-        # Country code
+        # Country code, Deprecated
         try:
             if 'Country' in config:
                 if self.DEBUG:
@@ -777,33 +803,31 @@ class HotspotAdapter(Adapter):
         except Exception as ex:
             print("Error loading country from config: " + str(ex))
 
+        # Deprecated
         if 'Use without a network cable' in config:
             self.use_without_cable = bool(config['Use without a network cable']) 
             if self.DEBUG:
                 print("-Use without a network cable preference was in config, and is now set to: " + str(self.use_without_cable))
 
-        if 'Use blocklist' in config:
-            self.use_blocklists = bool(config['Use blocklist']) 
-            if self.DEBUG:
-                print("-Blocklist preference was in config, and is now set to: " + str(self.use_blocklists))
-        
+        # Deprecated
         if 'Allow blocklist updating' in config:
             self.updating_blocklists_allowed = bool(config['Allow blocklist updating']) 
             if self.DEBUG:
                 print("-Blocklist updating preference was in config, and is now set to: " + str(self.updating_blocklists_allowed))
-        
+
+        # Deprecated
         if 'Multicast relay' in config:
             self.use_multicast_relay = bool(config['Multicast relay']) 
             if self.DEBUG:
                 print("-Multicast relay preference was in config, and is now set to: " + str(self.use_multicast_relay))
         
-        
+        # Deprecated
         if 'Time server' in config:
             self.time_server = bool(config['Time server']) 
             if self.DEBUG:
-                print("-Time server preference was in config, and is now set to: " + str(self.time_server))
-                
+                print("-Time server preference was in config, and is now set to: " + str(self.time_server))    
         
+        # Deprecated
         if 'Skip network check' in config:
             self.config_skip_network_check = bool(config['Skip network check']) 
             if self.config_skip_network_check == False:
@@ -821,6 +845,7 @@ class HotspotAdapter(Adapter):
 		
         # Api token
         try:
+            # Deprecated
             if 'Authorization token' in config:
                 if str(config['Authorization token']) != "":
                     self.token = str(config['Authorization token'])
@@ -1229,7 +1254,7 @@ rsn_pairwise=CCMP"""
             
             else:
                 if self.DEBUG:
-                    print("NOT ADDING EXTRA IPTABLES RULES (ALREADY EXISTED?)")
+                    print("NOT ADDING EXTRA HOSTAPD IPTABLES RULES (ALREADY EXISTED?)")
             
             #print("bringing uap0 up")
             #os.system("sudo ifconfig uap0 up") # simpler
@@ -1239,7 +1264,7 @@ rsn_pairwise=CCMP"""
 
 
             if self.DEBUG:
-                print("adding ip addresses to uap0 interface")
+                print("adding hostapd ip addresses to uap0 interface")
             
             # once the interface gains an IP, avahi will spring into action.
             os.system("sudo ifconfig uap0 192.168.12.1 netmask 255.255.255.0 broadcast 192.168.12.255") # simpler
@@ -1350,7 +1375,7 @@ rsn_pairwise=CCMP"""
                         
                         
             if self.DEBUG:
-                print("BEYOND STARTING DNSMASQ")
+                print("BEYOND STARTING DNSMASQ AND HOSTAPD")
             #print(str(shell("ifconfig")))
             
             #print("bringing uap0 up")
@@ -1369,7 +1394,7 @@ rsn_pairwise=CCMP"""
                     
 
         except Exception as ex:
-            print("Error starting hotspot network: " + str(ex))
+            print("caught error starting hotspot network using hostapd: " + str(ex))
             
             
 
@@ -1377,42 +1402,45 @@ rsn_pairwise=CCMP"""
 
     def parse_dnsmasq(self,line):
         line = line.replace("\n", "")
-        if self.DEBUG:
-            print("parse_dnsmasq: parsing: --" + str(line) + "--")
         
         if len(line) < 2:
             if self.DEBUG:
-                print("- parse_dnsmasq: skipping empty line")
+                print("parse_dnsmasq: skipping empty line")
             return    
+        
+        if self.DEBUG:
+            print("parse_dnsmasq: parsing: \n-->" + str(line) + "<--")
             
         if "available DHCP range:" in line:
             if self.DEBUG:
-                print("new DHCP connection spotted")
+                print("parse_dnsmasq: new DHCP connection spotted")
             self.dnsmasq_data = ""
         self.dnsmasq_data += line + "\n"
         #print("self.dnsmasq_data is now: " + str(self.dnsmasq_data))
         if "next server:" in line:
             if self.DEBUG:
-                print("end of new DHCP connection spotted")
+                print("parse_dnsmasq: end of new DHCP connection spotted")
             self.parse_dhcp()
             
         if "query[A" in line: # or "is <CNAME>" in line:
             if self.DEBUG:
-                print("query[A spotted")
+                print("parse_dnsmasq: query[A spotted")
             
             ip = str(line.split(' ')[-1])
-            if not valid_ip(ip):
+            if not valid_any_ip(ip):
+                if self.DEBUG:
+                    print("parse_dnsmasq: skipping: spotted query[A in line, but no IP address: ", line)
                 return
             
             domain = str(line.split(' ')[-3])
             if self.DEBUG:
-                print("spotted DNS query by: " + ip)
-                print("-it was asking for: " + domain)
+                print("parse_dnsmasq: spotted DNS query by ip: ", ip)
+                print("parse_dnsmasq: -it was asking for domain: ", domain)
             
             if ip in self.persistent_data['ip_to_mac']:
                 mac = self.persistent_data['ip_to_mac'][ip]
                 if self.DEBUG:
-                    print("ip-to-mac gave: " + mac)
+                    print("parse_dnsmasq: ip-to-mac gave: " + mac)
                 if 'requests' not in self.persistent_data['animals'][mac]:
                     self.persistent_data['animals'][mac]['requests'] = []
                     
@@ -1429,7 +1457,7 @@ rsn_pairwise=CCMP"""
                 
                 if "." in domain:
                     if self.DEBUG:
-                        print("a domain spotted")
+                        print("parse_dnsmasq: spotted a domain")
                     self.last_any_domain_countdown = self.domain_countdown_time
                     self.devices['hotspot'].properties['any'].update(True)
                     
@@ -1438,14 +1466,14 @@ rsn_pairwise=CCMP"""
                         self.persistent_data['animals'][mac]['domains'][domain]['timestamps'] = []
                         self.last_new_domain_countdown = self.domain_countdown_time
                         if self.DEBUG:
-                            print("new domain spotted")
+                            print("parse_dnsmasq: new domain spotted")
                         self.devices['hotspot'].properties['new'].update(True)
                         
                         if domain in self.persistent_data['master_blocklist']:
                             self.persistent_data['animals'][mac]['domains'][domain]['permission'] = 'blocked'
                             self.last_blocked_domain_countdown = self.domain_countdown_time
                             if self.DEBUG:
-                                print("new domain was in blocklist")
+                                print("parse_dnsmasq: new domain was in blocklist")
                             self.devices['hotspot'].properties['blocked'].update(True)
                             
                         else:
@@ -1459,14 +1487,14 @@ rsn_pairwise=CCMP"""
                     
                 else:
                     if self.DEBUG:
-                        print("domain didn't have a . in it. Might be chrome spamming DNS..")
+                        print("parse_dnsmasq: domain didn't have a . in it. Might be chrome spamming DNS..")
                 if self.DEBUG:
-                    print("request added to list. It's length is now: " + str(len(self.persistent_data['animals'][mac]['domains'][domain]['timestamps'])))
+                    print("parse_dnsmasq: request added to list. It's length is now: " + str(len(self.persistent_data['animals'][mac]['domains'][domain]['timestamps'])))
             else:
                 if self.DEBUG:
-                    print("whoa, got a request from a mysterious ip")
-                if ip.startswith('192.168.12.'):
-                    arp_mac = run_command("arp -a -i uap0 -i wlan1 | grep " + str(ip) + " | cut -f4 -' '")
+                    print("\n\nparse_dnsmasq: got a request from an IP that has not been seen before: ", ip, "\n\n")
+                if ip.startswith('172.16.' + str(self.hotspot_net_number) + '.'):
+                    arp_mac = run_command("arp -a -i uap0 -i wlan1 | grep " + str(ip) + " | cut -f4 -d' '").strip()
                     if valid_mac(str(arp_mac)):
                         self.persistent_data['ip_to_mac'][ip] = str(arp_mac)
                         self.persistent_data['animals'][str(arp_mac)] = {}
@@ -1476,11 +1504,34 @@ rsn_pairwise=CCMP"""
                         self.persistent_data['animals'][str(arp_mac)]['ip'] = str(ip)
                         self.persistent_data['animals'][str(arp_mac)]['vendor'] = "Unknown vendor"
                         self.persistent_data['animals'][str(arp_mac)]['dhcp_timestamp'] = time.time()
-           
+                elif ip.startswith('192.168.12.'):
+                    arp_mac = run_command("arp -a -i uap0 -i wlan1 | grep " + str(ip) + " | cut -f4 -d' '").strip()
+                    if valid_mac(str(arp_mac)):
+                        self.persistent_data['ip_to_mac'][ip] = str(arp_mac)
+                        self.persistent_data['animals'][str(arp_mac)] = {}
+
+                        self.persistent_data['animals'][str(arp_mac)]['mac'] = str(arp_mac)
+                        self.persistent_data['animals'][str(arp_mac)]['nicename'] = "Unknown name"
+                        self.persistent_data['animals'][str(arp_mac)]['ip'] = str(ip)
+                        self.persistent_data['animals'][str(arp_mac)]['vendor'] = "Unknown vendor"
+                        self.persistent_data['animals'][str(arp_mac)]['dhcp_timestamp'] = time.time()
+                elif valid_ip6(ip):
+                    arp_mac = run_command("ip -6 neigh | grep " + str(ip) + " | cut -f5 -d' '").strip()
+                    if valid_mac(str(arp_mac)):
+                        self.persistent_data['ip_to_mac'][ip] = str(arp_mac)
+                        self.persistent_data['animals'][str(arp_mac)] = {}
+
+                        self.persistent_data['animals'][str(arp_mac)]['mac'] = str(arp_mac)
+                        self.persistent_data['animals'][str(arp_mac)]['nicename'] = "Unknown name"
+                        self.persistent_data['animals'][str(arp_mac)]['ip6'] = str(ip)
+                        self.persistent_data['animals'][str(arp_mac)]['vendor'] = "Unknown vendor"
+                        self.persistent_data['animals'][str(arp_mac)]['dhcp_timestamp'] = time.time()
+
             
+
     def parse_dhcp(self):
         if self.DEBUG:
-            print("in parse_dhcp")
+            print("in parse_dhcp.  self.dnsmasq_data: \n-----\n", str(self.dnsmasq_data), "\n-----\n")
         dhcp_lines = self.dnsmasq_data.splitlines()
         #print("dhcp_lines = " + str(dhcp_lines))
         #print("dhcp_lines length = " + str(len(dhcp_lines)))
@@ -1490,97 +1541,112 @@ rsn_pairwise=CCMP"""
                 print("parsing dhcp line: " + str(line))
             if 'dnsmasq-dhcp' in line:
                 if "client provides name" in line:
-                    print("parse_dhcp -spotted client provides name")
+                    print("parse_dhcp: -spotted client provides name")
                     potential_name = str(line.split(' ')[-1])
                     potential_name = potential_name.replace('-'," ")
                     potential_name = potential_name.replace('_'," ")
                     new_device['nicename'] = potential_name
-					
-                elif "DHCPDISCOVER(uap0)" in line or "DHCPDISCOVER(wlan1)":
+				
+                elif "DHCPDISCOVER(uap0)" in line or "DHCPDISCOVER(wlan1)" in line:
                     if self.DEBUG:
-                        print("-spotted DHCPDISCOVER")
+                        print("parse_dhcp: -spotted DHCPDISCOVER")
                     potential_mac = extract_mac(line)
                     if valid_mac(potential_mac):
                         new_device['mac'] = potential_mac
 						
                 elif "vendor class:" in line:
                     if self.DEBUG:
-                        print("-spotted vendorclass")
+                        print("parse_dhcp: -spotted vendorclass")
                     potential_vendor = str(line.split(' ')[-1])
                     potential_vendor = potential_vendor.replace('-'," ")
                     potential_vendor = potential_vendor.replace('_'," ")
                     potential_vendor = potential_vendor.replace(':'," ")
                     new_device['vendor'] = potential_vendor
 					
-                elif "DHCPOFFER(uap0)" in line or "DHCPOFFER(wlan1)" in lin:
+                elif "DHCPOFFER(uap0)" in line or "DHCPOFFER(wlan1)" in line:
                     if self.DEBUG:
-                        print("-spotted DHCPOFFER")
+                        print("parse_dhcp: -spotted DHCPOFFER")
                     potential_ip = extract_ip(line)
                     if valid_ip(potential_ip):
                         new_device['ip'] = potential_ip
+                    elif valid_ip6(potential_ip):
+                        new_device['ip6'] = potential_ip
 						
                 elif "DHCPACK(uap0)" in line or "DHCPREQUEST(uap0)" in line or "DHCPACK(wlan1)" in line or "DHCPREQUEST(wlan1)" in line:
+                    if self.DEBUG:
+                        print("parse_dhcp: -spotted DHCPREQUEST or DHCPACK in line: ", line)
+                    
                     potential_mac = extract_mac(line)
                     if valid_mac(potential_mac):
                         new_device['mac'] = potential_mac
-                    if self.DEBUG:
-                        print("-should be an IP")
-                    potential_ip = extract_ip(line)
+                        if self.DEBUG:
+                            print("parse_dhcp:  OK, extracted valid potential_mac from line: ", potential_mac)
+                    else:
+                        if self.DEBUG:
+                            print("\nparse_dhcp: WARNING, unexpectedly no valid MAC in line: ", line)
+
+                    potential_ip = extract_any_ip(line)
                     if self.DEBUG:
                         print("potential ip = " + str(potential_ip))
                     if valid_ip(potential_ip):
+                        if self.DEBUG:
+                            print("parse_dhcp:  OK, new device IPv4 is valid: ", potential_ip)
                         new_device['ip'] = potential_ip
+                    elif valid_ip6(potential_ip):
+                        if self.DEBUG:
+                            print("parse_dhcp:  OK, new device IPv6 is valid: ", potential_ip)
+                        new_device['ip6'] = potential_ip
                     else:
                         if self.DEBUG:
-                            print("ip was invalid?")
+                            print("\nparse_dhcp: WARNING, unexpectedly no valid IP in line: ", line)
                         
         if self.DEBUG:
-            print("new device: " + str(new_device))
+            print("parse_dhcp: new device: " + str(new_device))
         
-        if 'mac' in new_device and 'ip' in new_device:
-        #if hasattr(new_device, 'mac') and hasattr(new_device, 'ip'):
+        if 'mac' in new_device and ('ip' in new_device or 'ip6' in new_device):
             if self.DEBUG:
-                print("mac and IP were spotted OK")
-        #if new_device['mac'] and new_device['ip']:
-            if str(new_device['mac']) not in self.persistent_data['animals']:
-                if self.DEBUG:
-                    print("new device, has mac, so adding it.")
-                self.persistent_data['animals'][str(new_device['mac'])] = {}
-            else:
-                if self.DEBUG:
-                    print("This device was already in the persistent data. Updating the info.")
-                
+                print("parse_dhcp: mac and IPv4/IPv6 were spotted OK in new_device")
+
             if not 'vendor' in new_device:
                 new_device['vendor'] = 'Unnamed'
             if not 'nicename' in new_device:
                 new_device['nicename'] = 'Unnamed'
                 
+            if not 'ip_to_mac' in self.persistent_data:
+                self.persistent_data['ip_to_mac'] = {}
             if not 'animals' in self.persistent_data:
                 self.persistent_data['animals'] = {}
-
-            if not str(new_device['mac']) in self.persistent_data['animals']:
+            
+            if str(new_device['mac']) not in self.persistent_data['animals']:
+                if self.DEBUG:
+                    print("parse_dhcp: new device, has mac, so adding it.")
                 self.persistent_data['animals'][str(new_device['mac'])] = {}
-				
+                #self.should_save = True
+            else:
+                if self.DEBUG:
+                    print("parse_dhcp: this device was already in the persistent data. It's data will be updated.")
+                
             self.persistent_data['animals'][str(new_device['mac'])]['mac'] = new_device['mac']
             self.persistent_data['animals'][str(new_device['mac'])]['nicename'] = new_device['nicename']
-            self.persistent_data['animals'][str(new_device['mac'])]['ip'] = new_device['ip']
+            if 'ip' in new_device:
+                self.persistent_data['animals'][str(new_device['mac'])]['ip'] = new_device['ip']
+                self.persistent_data['ip_to_mac'][str(new_device['ip'])] = new_device['mac']
+            elif 'ip6' in new_device:
+                self.persistent_data['animals'][str(new_device['mac'])]['ip6'] = new_device['ip6']
+                self.persistent_data['ip_to_mac'][str(new_device['ip6'])] = new_device['mac']
             self.persistent_data['animals'][str(new_device['mac'])]['vendor'] = new_device['vendor']
             self.persistent_data['animals'][str(new_device['mac'])]['dhcp_timestamp'] = time.time()
             
-            if not 'ip_to_mac' in self.persistent_data:
-                self.persistent_data['ip_to_mac'] = {}
-                
-            new_ip = new_device['ip']
-            self.persistent_data['ip_to_mac'][new_ip] = new_device['mac']
+            if self.DEBUG:
+                print("\nparse_dhcp: finished updating animal using DHCP info\n\n")
+
         else:
             if self.DEBUG:
-                print("ERROR, no valid mac and ip detected?")
+                print("parse_dhcp: ERROR, no valid mac and/or ip detected?")
                 
-        if self.DEBUG:
-            print("")
-            print("animals updated")
+        
         #print(str(self.persistent_data['animals']))
-        self.save_persistent_data()
+        self.should_save = True
         self.dnsmasq_data = ""
         
         
@@ -1615,22 +1681,27 @@ rsn_pairwise=CCMP"""
             print("in update dnsmasq")
             
         if self.nmcli_installed == False and self.dnsmasq_pid == None and self.hostapd_installed == True:
-            print("no dnsmasq PID!")
+            print("update_dnsmasq: no dnsmasq PID!")
             # https://serverfault.com/questions/723292/dnsmasq-doesnt-automatically-reload-when-entry-is-added-to-etc-hosts
             return
         
-        hosts_data = ""
-        for domain in self.persistent_data['master_blocklist']:
-            if self.DEBUG:
-                print("master blocklist item: " + str(domain))
-            hosts_data += "0.0.0.0 " + domain + "\n"
-        
-        with open(self.master_blocklist_file_path, 'w') as f:
-            f.write(hosts_data)
-            if self.DEBUG:
-                print("saved master_blocklist hosts file : " + str(self.master_blocklist_file_path))
+        try:
+            hosts_data = ""
+            for domain in self.persistent_data['master_blocklist']:
+                if self.DEBUG:
+                    print("update_dnsmasq: master blocklist item: " + str(domain))
+                hosts_data += "0.0.0.0 " + domain + "\n"
+            
+            with open(self.master_blocklist_file_path, 'w') as f:
+                f.write(hosts_data)
+                if self.DEBUG:
+                    print("update_dnsmasq: saved: " + str(len(self.persistent_data['master_blocklist'])) + "master_blocklist hosts file: " + str(self.master_blocklist_file_path))
 
-        os.system("sudo kill -s HUP $(pidof dnsmasq)")
+            os.system("sudo kill -s HUP $(pidof dnsmasq)")
+
+        except Exception as ex:
+            print("caught error in update_dnsmasq: ", ex)
+        
  
  
  
@@ -1638,26 +1709,27 @@ rsn_pairwise=CCMP"""
         if self.DEBUG:
             print("in update_blocklists")
         try:
-            
+            self.persistent_data['last_trackers_update_time'] = int(time.time())
+
             # Steve Black blocklist
             r = requests.get('https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts')
             #print(str(r.text))
             if len(r.text > 1000):
                 with open(self.steven_black_blocklist_file_path, 'w') as f:
-    
                     f.write(r.text)
-                
-                    self.persistent_data['last_trackers_update_time'] = time.time()
+                    
                     if self.DEBUG:
-                        print("Succesfully downloaded latest Steven Black blocklist")        
+                        print("update_blocklists: succesfully downloaded latest Steven Black blocklist")        
+                
                 if os.path.isfile(self.steven_black_blocklist_file_path):
+                    # Remove commented lines
                     os.system("grep -o '^[^#]*' " + str(self.steven_black_blocklist_file_path) + " > " + str(self.steven_black_blocklist_file_path))
                 
             
             else:
                 if self.DEBUG:
-                    print("WARNING, Steve Black tracker list was not very long, probably an ERROR? Will try again in 10 minutes.")
-                self.persistent_data['last_trackers_update_time'] = time.time() - (self.trackers_update_interval_seconds - 600) # if it failed, then try again in 10 minutes
+                    print("update_blocklists: WARNING, Steve Black tracker list was not very long, probably an ERROR? Will try again in 10 minutes.")
+                self.persistent_data['last_trackers_update_time'] = int(time.time()) - (self.blocklist_update_interval_seconds - 600) # if it failed, then try again in 10 minutes
             
             
             
@@ -1690,31 +1762,20 @@ rsn_pairwise=CCMP"""
                     else:
                         if self.DEBUG:
                             print("WARNING, duck duck go tracker list was not very long, probably an ERROR? Will try again in 10 minutes.")
-                        self.persistent_data['last_trackers_update_time'] = time.time() - (self.trackers_update_interval_seconds - 600) # if it failed, then try again in 10 minutes
+                        self.persistent_data['last_trackers_update_time'] = time.time() - (self.blocklist_update_interval_seconds - 600) # if it failed, then try again in 10 minutes
                             
             else:
                 if self.DEBUG:
                     print("ERROR, no tracker list in downloaded Duck Duck Go trackers json. Will try again in 10 minutes.")
-                self.persistent_data['last_trackers_update_time'] = time.time() - (self.trackers_update_interval_seconds - 600)
+                self.persistent_data['last_trackers_update_time'] = time.time() - (self.blocklist_update_interval_seconds - 600)
                     
             """
-                    
-                    
-            
                     
                             
         except Exception as ex:
             if self.DEBUG:
-                print("Error while updating blocklists: " + str(ex))
-            self.persistent_data['last_trackers_update_time'] = time.time() - (self.trackers_update_interval_seconds - 600) # if it failed, then try again in 10 minutes
- 
- 
- 
- 
- 
- 
- 
- 
+                print("update_blocklists: caught error: ", ex)
+            self.persistent_data['last_trackers_update_time'] = int(time.time()) - (self.blocklist_update_interval_seconds - 600) # if it failed, then try again in 10 minutes
  
  
  
@@ -1728,8 +1789,8 @@ rsn_pairwise=CCMP"""
             self.handle_device_removed(obj)                     # Remove hotspot thing from device dictionary
             if self.DEBUG:
                 print("User removed Hotspot device")
-        except:
-            print("Could not remove things from devices")
+        except Exception as ex:
+            print("caught error removing thing from devices: ", ex)
 
 
 
@@ -1834,13 +1895,13 @@ rsn_pairwise=CCMP"""
                 #pretty = json.dumps(self.persistent_data, sort_keys=True, indent=4, separators=(',', ': '))
             json.dump( self.persistent_data, open( self.persistence_file_path, 'w+' ), indent=4 )
             if self.DEBUG:
-                print("Data stored")
+                print("save_persistent_data: DONE")
             return True
 
         except Exception as ex:
             if self.DEBUG:
-                print("Error: could not store data in persistent store: " + str(ex) )
-                print(str(self.persistent_data))
+                print("save_persistent_data: caught error: " + str(ex) )
+                print("save_persistent_data:  persistent_data: \n- - -\n", str(self.persistent_data),"\n- - -\n\n")
             return False
 
 
@@ -1852,7 +1913,7 @@ rsn_pairwise=CCMP"""
             #if self.DEBUG:
             #    print("My IP address = " + str(self.ip_address))
         except Exception as ex:
-            print("Error getting own ip: " + str(ex))
+            print("caught error getting own ip: " + str(ex))
 
         # Get hostname
         try:
@@ -1860,12 +1921,12 @@ rsn_pairwise=CCMP"""
             if self.DEBUG:
                 print("fresh hostname = " + str(self.hostname))
         except Exception as ex:
-            print("Error getting hostname: " + str(ex) + ", setting hostname to ip_address instead")
+            print("caught error getting hostname: " + str(ex) + ", setting hostname to ip_address instead: ", self.ip_address)
             self.hostname = str(self.ip_address)        
         
 
     def ethernet_check(self):
-        check = shell('ifconfig eth0')
+        check = str(shell('ifconfig eth0'))
         if 'inet ' in check:
             return True
         else:

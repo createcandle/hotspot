@@ -103,11 +103,12 @@ class HotspotAPIHandler(APIHandler):
                     hotspot_enabled = False
                     if os.path.exists('/boot/firmware/candle_hotspot.txt'):
                         hotspot_enabled = True
-                        
+                    self.hotspot_enabled = hotspot_enabled
+                    
                     return APIResponse(
                       status=200,
                       content_type='application/json',
-                      content=json.dumps({'state' : True, 
+                      content=json.dumps({'state': True, 
                                           'message':'initialization complete', 
                                           'ssid':self.adapter.ssid, 
                                           'password':self.adapter.hotspot_password, 
@@ -115,8 +116,8 @@ class HotspotAPIHandler(APIHandler):
                                           'cable_needed':self.adapter.cable_needed, 
                                           'nmcli_installed':self.adapter.nmcli_installed,
                                           'hostapd_installed':self.adapter.hostapd_installed,
-                                          'hotspot_enabled':hotspot_enabled,
-                                          'debug': self.adapter.DEBUG
+                                          'hotspot_enabled':self.hotspot_enabled,
+                                          'debug':self.adapter.DEBUG
                                           }),
                     )
                     
