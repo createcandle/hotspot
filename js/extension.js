@@ -690,6 +690,9 @@
                             if(info == 'vendor' && this.animals[mac][info] == 'unknown'){
                                 return;
                             }
+							if(info == 'vendor' && this.animals[mac][info] == 'Unknown vendor'){
+                                return;
+                            }
                             
                             var s = document.createElement("span");
                             //s.classList.add('extension-hotspot-nice-name-span');      

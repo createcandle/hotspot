@@ -417,12 +417,19 @@ body:not(.developer) #extension-hotspot-response{
 .extension-hotspot-vendor:empty{
     display:none;
 }
+.extension-hotspot-ip{
+	display: flex;
+	flex-direction: column;
+}
 
 .extension-hotspot-ip-link{
     text-decoration:none;
 }
 .developer .extension-hotspot-ip-link{
     text-decoration:underline;
+}
+a.extension-hotspot-ip-link:not(:last-of-type){
+	margin-bottom:1rem;
 }
 
 .extension-hotspot-radio-select-item{

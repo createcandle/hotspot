@@ -1608,9 +1608,9 @@ rsn_pairwise=CCMP"""
                 print("parse_dhcp: mac and IPv4/IPv6 were spotted OK in new_device")
 
             if not 'vendor' in new_device:
-                new_device['vendor'] = 'Unnamed'
+                new_device['vendor'] = 'Unknown vendor'
             if not 'nicename' in new_device:
-                new_device['nicename'] = 'Unnamed'
+                new_device['nicename'] = 'Unknown name'
                 
             if not 'ip_to_mac' in self.persistent_data:
                 self.persistent_data['ip_to_mac'] = {}
