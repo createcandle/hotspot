@@ -57,7 +57,7 @@
     }
   },
   "short_name": "hotspot",
-  "version": "0.3.0",
+  "version": "0.3.2",
   "web_accessible_resources": [
     "css/*.css",
     "images/*.svg",
