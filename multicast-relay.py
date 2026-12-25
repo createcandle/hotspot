@@ -95,16 +95,16 @@ class Netifaces():
                 print('Do you need to set --ifNameStructLen? %s/%s ought to have a remainder of zero.' % (ifNameLen, self.ifNameStructLen))
                 sys.exit(1)
 
-            ifNames = ifNames.tostring()
+            ifNames = ifNames.tobytes()
             for i in range(0, ifNameLen, self.ifNameStructLen):
                 name      = ifNames[i:i+16].split(nullByte, 1)[0].decode()
                 if not name:
                     print('Cannot determine interface name: do you need to set --ifNameStructLen? %s/%s ought to have a remainder of zero.' % (ifNameLen, self.ifNameStructLen))
                     sys.exit(1)
-                ip        = socket.inet_ntoa(fcntl.ioctl(socket.socket(socket.AF_INET, socket.SOCK_DGRAM), 0x8915, struct.pack('256s', str(name)))[20:24]) # SIOCGIFADDR
-                netmask   = socket.inet_ntoa(fcntl.ioctl(socket.socket(socket.AF_INET, socket.SOCK_DGRAM), 0x891b, struct.pack('256s', str(name)))[20:24]) # SIOCGIFNETMASK
-                broadcast = socket.inet_ntoa(fcntl.ioctl(socket.socket(socket.AF_INET, socket.SOCK_DGRAM), 0x8919, struct.pack('256s', str(name)))[20:24]) # SIOCGIFBRDADDR
-                hwaddr    = ':'.join(['%02x' % ord(char) for char in fcntl.ioctl(socket.socket(socket.AF_INET, socket.SOCK_DGRAM), 0x8927, struct.pack('256s', str(name)))[18:24]]) # SIOCGIFHWADDR
+                ip        = socket.inet_ntoa(fcntl.ioctl(socket.socket(socket.AF_INET, socket.SOCK_DGRAM), 0x8915, struct.pack('256s', name.encode('utf-8')))[20:24]) # SIOCGIFADDR
+                netmask   = socket.inet_ntoa(fcntl.ioctl(socket.socket(socket.AF_INET, socket.SOCK_DGRAM), 0x891b, struct.pack('256s', name.encode('utf-8')))[20:24]) # SIOCGIFNETMASK
+                broadcast = socket.inet_ntoa(fcntl.ioctl(socket.socket(socket.AF_INET, socket.SOCK_DGRAM), 0x8919, struct.pack('256s', name.encode('utf-8')))[20:24]) # SIOCGIFBRDADDR
+                hwaddr    = ':'.join(['%02x' % char for char in fcntl.ioctl(socket.socket(socket.AF_INET, socket.SOCK_DGRAM), 0x8927, struct.pack('256s', name.encode('utf-8')))[18:24]]) # SIOCGIFHWADDR
                 self.interfaceAttrs[name] = {Netifaces.AF_LINK: [{'addr': hwaddr}], Netifaces.AF_INET: [{'addr': ip, 'netmask': netmask, 'broadcast': broadcast}]}
             return self.interfaceAttrs.keys()
         else:
@@ -718,7 +718,7 @@ class PacketRelay():
             ifname = interface
 
         # Maybe we got an network/netmask combination?
-        elif re.match('\A\d+\.\d+\.\d+\.\d+\Z', interface):
+        elif re.match(r'\A\d+\.\d+\.\d+\.\d+\Z', interface):
             for i in self.nif.interfaces():
                 addrs = self.nif.ifaddresses(i)
                 if self.nif.AF_INET in addrs:
@@ -727,7 +727,7 @@ class PacketRelay():
                         break
 
         # Or perhaps we got an IP address?
-        elif re.match('\A\d+\.\d+\.\d+\.\d+/\d+\Z', interface):
+        elif re.match(r'\A\d+\.\d+\.\d+\.\d+/\d+\Z', interface):
             (network, netmask) = interface.split('/')
             netmask = '.'.join([str((0xffffffff << (32 - int(netmask)) >> i) & 0xff) for i in [24, 16, 8, 0]])
 

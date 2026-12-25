@@ -201,7 +201,7 @@ class HotspotAdapter(Adapter):
         # Make sure the data directory exists
         try:
             if not os.path.isdir(self.data_dir_path):
-                os.mkdir( self.data_dir_path )
+                os.makedirs(self.data_dir_path, exist_ok=True)
                 print("data directory did not exist, created it now")
         except:
             print("Error: could not make sure data dir exists.")
@@ -268,7 +268,7 @@ class HotspotAdapter(Adapter):
         self.hostname = get_own_hostname()
         if self.DEBUG:
             print("self.hostname = " + str(self.hostname))
-        self.mac_zero = self.mac.replace(self.mac[len(self.mac)-1], '0')
+        self.mac_zero = self.mac[0:len(self.mac)-1] + '0'
 
         if self.DEBUG:
             print("mac = " + str(self.mac))
@@ -392,7 +392,7 @@ class HotspotAdapter(Adapter):
         self.domain_countdown_time = 5
         
         # tracking blocklist
-        self.updating_blocklists_allowed = False
+        self.updating_blocklists_allowed = self.use_blocklists
         
         # TODO DEV
         #os.system("sudo pkill dnsmasq")
@@ -522,8 +522,9 @@ class HotspotAdapter(Adapter):
             if self.time_server:
                 if self.DEBUG:
                     print("starting time server. Command: " + str(time_server_command))
-                self.time_server_process = subprocess.Popen(time_server_command.split(), stdout=subprocess.PIPE, 
-                                     stderr=subprocess.PIPE, universal_newlines=True, preexec_fn=os.setpgrp)
+                # The output is not used. If it was sent to a pipe that is never read, then the time server would freeze once that pipe is full.
+                self.time_server_process = subprocess.Popen(time_server_command.split(), stdout=subprocess.DEVNULL, 
+                                     stderr=subprocess.DEVNULL, preexec_fn=os.setpgrp)
                 if self.DEBUG:
                     print("time server PID = " + str(self.time_server_process.pid))
                 self.time_server_pid = self.time_server_process.pid
@@ -630,7 +631,7 @@ class HotspotAdapter(Adapter):
 
             if len(dnsmasq_now_lines) != self.previous_dnsmasq_now_lines_length:
                 self.previous_dnsmasq_now_lines_length = len(dnsmasq_now_lines)
-                self.devices['hotspot'].properties['activity'].update(len(dnsmasq_now_lines))
+                self.update_property('activity', len(dnsmasq_now_lines))
             
             if len(dnsmasq_now_lines):
                 for line in dnsmasq_now_lines:
@@ -640,17 +641,17 @@ class HotspotAdapter(Adapter):
             if self.last_new_domain_countdown > 0:
                 self.last_new_domain_countdown -= 1
                 if self.last_new_domain_countdown == 0:
-                    self.devices['hotspot'].properties['new'].update(False)
+                    self.update_property('new', False)
                 
             if self.last_any_domain_countdown > 0:
                 self.last_any_domain_countdown -= 1
                 if self.last_any_domain_countdown == 0:
-                    self.devices['hotspot'].properties['any'].update(False)
+                    self.update_property('any', False)
                 
             if self.last_blocked_domain_countdown > 0:
                 self.last_blocked_domain_countdown -= 1
                 if self.last_blocked_domain_countdown == 0:
-                    self.devices['hotspot'].properties['blocked'].update(False)
+                    self.update_property('blocked', False)
             
 
             if self.should_save:
@@ -732,11 +733,12 @@ class HotspotAdapter(Adapter):
 
         if 'Use blocklist' in config:
             self.use_blocklists = bool(config['Use blocklist']) 
+            self.updating_blocklists_allowed = self.use_blocklists
             if self.DEBUG:
                 print("-Blocklist preference was in config, and is now set to: " + str(self.use_blocklists))
 
         if 'Blocklist update frequency' in config:
-            self.blocklist_update_interval_seconds = int(config['Use blocklist']) * 86400
+            self.blocklist_update_interval_seconds = int(config['Blocklist update frequency']) * 86400
             if self.DEBUG:
                 print("-Blocklist update frequency preference was in config, and self.blocklist_update_interval_seconds now set to: " + str(self.blocklist_update_interval_seconds))
 
@@ -1312,7 +1314,7 @@ rsn_pairwise=CCMP"""
                 print("starting multicast relay")
                 kill("multicast-relay.py")
                 time.sleep(1)
-                os.system("python3 multicast-relay.py --homebrewNetifaces --ifNameStructLen 32 --interfaces wlan0 uap0 &")
+                os.system("python3 " + self.multicast_relay_file_path + " --homebrewNetifaces --ifNameStructLen 32 --interfaces wlan0 uap0 &")
             
             """
             if self.use_multicast_relay:
@@ -1345,33 +1347,23 @@ rsn_pairwise=CCMP"""
                     print("DNSMASQ COMMAND")
                     print(str( dnsmasq_command ))
                 self.dnsmasq_process = subprocess.Popen(dnsmasq_command.split(), stdout=subprocess.PIPE, 
-                                     stderr=subprocess.PIPE, universal_newlines=True, preexec_fn=os.setpgrp)
+                                     stderr=subprocess.STDOUT, universal_newlines=True, errors="replace", preexec_fn=os.setpgrp)
                 if self.DEBUG:
                     print("dnsmasq PID = " + str(self.dnsmasq_process.pid))
                 self.dnsmasq_pid = self.dnsmasq_process.pid
                 self.child_pids.append( self.dnsmasq_process.pid )
 
                 # Read both stdout and stderr simultaneously
-                sel = selectors.DefaultSelector()
-                sel.register(self.dnsmasq_process.stdout, selectors.EVENT_READ)
-                sel.register(self.dnsmasq_process.stderr, selectors.EVENT_READ)
-                
-                while self.running:
-                    for key, val1 in sel.select():
-                        line = key.fileobj.readline()
-                        if not line:
-                            if self.DEBUG:
-                                print("dnsmasq loop: ok was false")
-                            ok = False # still used?
-                            break
-                        if key.fileobj is self.dnsmasq_process.stdout:
-                            #if self.DEBUG:
-                            #print(f"STDOUT: {line}", end="", file=sys.stdout)
-                            self.parse_dnsmasq(f"{line}")
-                        else:
-                            #print(f"STDERR: {line}", end="", file=sys.stderr)
-                            self.parse_dnsmasq(f"{line}")
-                    time.sleep(.02)
+                # This loop ends when dnsmasq stops
+                for line in self.dnsmasq_process.stdout:
+                    if not self.running:
+                        break
+                    self.parse_dnsmasq(line)
+
+                self.dnsmasq_process.wait()
+                if self.running:
+                    print("dnsmasq stopped unexpectedly. Will restart it in 5 seconds.")
+                    time.sleep(5)
                         
                         
             if self.DEBUG:
@@ -1400,7 +1392,45 @@ rsn_pairwise=CCMP"""
 
 
 
+    # Update a property of the hotspot thing, which may have been removed by the user
+    def update_property(self, property_id, value):
+        hotspot_thing = self.devices.get('hotspot')
+        if hotspot_thing and property_id in hotspot_thing.properties:
+            hotspot_thing.properties[property_id].update(value)
+
+
+    # Find out which device is using an IP address. Works for both IPv4 and IPv6.
+    def find_mac_for_ip(self, ip):
+        for line in str(run_command("ip neigh show " + str(ip))).splitlines():
+            parts = line.split()
+            if len(parts) > 1 and parts[0] == str(ip) and 'lladdr' in parts[:-1]:
+                mac = parts[parts.index('lladdr') + 1]
+                if valid_mac(mac):
+                    return mac
+        return None
+
+
+    # Remember which device uses an IP address, without losing what is already known about that device
+    def link_ip_to_mac(self, ip, mac):
+        self.persistent_data['ip_to_mac'][ip] = mac
+        animal = self.persistent_data['animals'].setdefault(mac, {})
+        animal['mac'] = mac
+        animal.setdefault('nicename', "Unknown name")
+        animal.setdefault('vendor', "Unknown vendor")
+        animal['ip' if valid_ip(ip) else 'ip6'] = ip
+        animal['dhcp_timestamp'] = time.time()
+        self.should_save = True
+
+
+    # An unexpected line should never stop the hotspot
     def parse_dnsmasq(self,line):
+        try:
+            self.actually_parse_dnsmasq(line)
+        except Exception as ex:
+            print("caught error in parse_dnsmasq: " + str(ex))
+
+
+    def actually_parse_dnsmasq(self,line):
         line = line.replace("\n", "")
         
         if len(line) < 2:
@@ -1437,7 +1467,7 @@ rsn_pairwise=CCMP"""
                 print("parse_dnsmasq: spotted DNS query by ip: ", ip)
                 print("parse_dnsmasq: -it was asking for domain: ", domain)
             
-            if ip in self.persistent_data['ip_to_mac']:
+            if ip in self.persistent_data['ip_to_mac'] and self.persistent_data['ip_to_mac'][ip] in self.persistent_data['animals']:
                 mac = self.persistent_data['ip_to_mac'][ip]
                 if self.DEBUG:
                     print("parse_dnsmasq: ip-to-mac gave: " + mac)
@@ -1447,6 +1477,7 @@ rsn_pairwise=CCMP"""
                 # store all the details about this request, so it can be used later to asses if the behavious is malicious.
                 request = {'mac':mac,'ip':ip, 'domain':domain, 'timestamp':time.time() }
                 self.persistent_data['animals'][mac]['requests'].append(request)
+                self.persistent_data['animals'][mac]['requests'] = self.persistent_data['animals'][mac]['requests'][-100:] # avoid endless growth
                 
                 # for ease of use, also record the times that a specific domain was accessed in a list.
                 if 'domains' not in self.persistent_data['animals'][mac]:
@@ -1459,73 +1490,45 @@ rsn_pairwise=CCMP"""
                     if self.DEBUG:
                         print("parse_dnsmasq: spotted a domain")
                     self.last_any_domain_countdown = self.domain_countdown_time
-                    self.devices['hotspot'].properties['any'].update(True)
+                    self.update_property('any', True)
                     
                     if domain not in self.persistent_data['animals'][mac]['domains']:
                         self.persistent_data['animals'][mac]['domains'][domain] = {}
                         self.persistent_data['animals'][mac]['domains'][domain]['timestamps'] = []
                         self.last_new_domain_countdown = self.domain_countdown_time
+                        self.should_save = True
                         if self.DEBUG:
                             print("parse_dnsmasq: new domain spotted")
-                        self.devices['hotspot'].properties['new'].update(True)
+                        self.update_property('new', True)
                         
                         if domain in self.persistent_data['master_blocklist']:
                             self.persistent_data['animals'][mac]['domains'][domain]['permission'] = 'blocked'
                             self.last_blocked_domain_countdown = self.domain_countdown_time
                             if self.DEBUG:
                                 print("parse_dnsmasq: new domain was in blocklist")
-                            self.devices['hotspot'].properties['blocked'].update(True)
+                            self.update_property('blocked', True)
                             
                         else:
                             self.persistent_data['animals'][mac]['domains'][domain]['permission'] = 'allowed'
                     else:
                         if domain in self.persistent_data['master_blocklist']:
                             self.last_blocked_domain_countdown = self.domain_countdown_time
-                            self.devices['hotspot'].properties['blocked'].update(True)
+                            self.update_property('blocked', True)
                             
                     self.persistent_data['animals'][mac]['domains'][domain]['timestamps'].append( time.time() )
                     
                 else:
                     if self.DEBUG:
                         print("parse_dnsmasq: domain didn't have a . in it. Might be chrome spamming DNS..")
-                if self.DEBUG:
+                if self.DEBUG and domain in self.persistent_data['animals'][mac]['domains']:
                     print("parse_dnsmasq: request added to list. It's length is now: " + str(len(self.persistent_data['animals'][mac]['domains'][domain]['timestamps'])))
             else:
                 if self.DEBUG:
                     print("\n\nparse_dnsmasq: got a request from an IP that has not been seen before: ", ip, "\n\n")
-                if ip.startswith('172.16.' + str(self.hotspot_net_number) + '.'):
-                    arp_mac = run_command("arp -a -i uap0 -i wlan1 | grep " + str(ip) + " | cut -f4 -d' '").strip()
-                    if valid_mac(str(arp_mac)):
-                        self.persistent_data['ip_to_mac'][ip] = str(arp_mac)
-                        self.persistent_data['animals'][str(arp_mac)] = {}
-
-                        self.persistent_data['animals'][str(arp_mac)]['mac'] = str(arp_mac)
-                        self.persistent_data['animals'][str(arp_mac)]['nicename'] = "Unknown name"
-                        self.persistent_data['animals'][str(arp_mac)]['ip'] = str(ip)
-                        self.persistent_data['animals'][str(arp_mac)]['vendor'] = "Unknown vendor"
-                        self.persistent_data['animals'][str(arp_mac)]['dhcp_timestamp'] = time.time()
-                elif ip.startswith('192.168.12.'):
-                    arp_mac = run_command("arp -a -i uap0 -i wlan1 | grep " + str(ip) + " | cut -f4 -d' '").strip()
-                    if valid_mac(str(arp_mac)):
-                        self.persistent_data['ip_to_mac'][ip] = str(arp_mac)
-                        self.persistent_data['animals'][str(arp_mac)] = {}
-
-                        self.persistent_data['animals'][str(arp_mac)]['mac'] = str(arp_mac)
-                        self.persistent_data['animals'][str(arp_mac)]['nicename'] = "Unknown name"
-                        self.persistent_data['animals'][str(arp_mac)]['ip'] = str(ip)
-                        self.persistent_data['animals'][str(arp_mac)]['vendor'] = "Unknown vendor"
-                        self.persistent_data['animals'][str(arp_mac)]['dhcp_timestamp'] = time.time()
-                elif valid_ip6(ip):
-                    arp_mac = run_command("ip -6 neigh | grep " + str(ip) + " | cut -f5 -d' '").strip()
-                    if valid_mac(str(arp_mac)):
-                        self.persistent_data['ip_to_mac'][ip] = str(arp_mac)
-                        self.persistent_data['animals'][str(arp_mac)] = {}
-
-                        self.persistent_data['animals'][str(arp_mac)]['mac'] = str(arp_mac)
-                        self.persistent_data['animals'][str(arp_mac)]['nicename'] = "Unknown name"
-                        self.persistent_data['animals'][str(arp_mac)]['ip6'] = str(ip)
-                        self.persistent_data['animals'][str(arp_mac)]['vendor'] = "Unknown vendor"
-                        self.persistent_data['animals'][str(arp_mac)]['dhcp_timestamp'] = time.time()
+                if ip.startswith('172.16.' + str(self.hotspot_net_number) + '.') or ip.startswith('192.168.12.') or valid_ip6(ip):
+                    arp_mac = self.find_mac_for_ip(ip)
+                    if arp_mac != None:
+                        self.link_ip_to_mac(ip, arp_mac)
 
             
 
@@ -1541,7 +1544,8 @@ rsn_pairwise=CCMP"""
                 print("parsing dhcp line: " + str(line))
             if 'dnsmasq-dhcp' in line:
                 if "client provides name" in line:
-                    print("parse_dhcp: -spotted client provides name")
+                    if self.DEBUG:
+                        print("parse_dhcp: -spotted client provides name")
                     potential_name = str(line.split(' ')[-1])
                     potential_name = potential_name.replace('-'," ")
                     potential_name = potential_name.replace('_'," ")
@@ -1607,10 +1611,6 @@ rsn_pairwise=CCMP"""
             if self.DEBUG:
                 print("parse_dhcp: mac and IPv4/IPv6 were spotted OK in new_device")
 
-            if not 'vendor' in new_device:
-                new_device['vendor'] = 'Unknown vendor'
-            if not 'nicename' in new_device:
-                new_device['nicename'] = 'Unknown name'
                 
             if not 'ip_to_mac' in self.persistent_data:
                 self.persistent_data['ip_to_mac'] = {}
@@ -1626,16 +1626,21 @@ rsn_pairwise=CCMP"""
                 if self.DEBUG:
                     print("parse_dhcp: this device was already in the persistent data. It's data will be updated.")
                 
-            self.persistent_data['animals'][str(new_device['mac'])]['mac'] = new_device['mac']
-            self.persistent_data['animals'][str(new_device['mac'])]['nicename'] = new_device['nicename']
-            if 'ip' in new_device:
-                self.persistent_data['animals'][str(new_device['mac'])]['ip'] = new_device['ip']
-                self.persistent_data['ip_to_mac'][str(new_device['ip'])] = new_device['mac']
-            elif 'ip6' in new_device:
-                self.persistent_data['animals'][str(new_device['mac'])]['ip6'] = new_device['ip6']
-                self.persistent_data['ip_to_mac'][str(new_device['ip6'])] = new_device['mac']
-            self.persistent_data['animals'][str(new_device['mac'])]['vendor'] = new_device['vendor']
-            self.persistent_data['animals'][str(new_device['mac'])]['dhcp_timestamp'] = time.time()
+            animal = self.persistent_data['animals'][str(new_device['mac'])]
+            animal['mac'] = new_device['mac']
+
+            # The name and vendor are not part of every DHCP conversation. Do not forget them if they were provided before.
+            if 'nicename' in new_device or 'nicename' not in animal:
+                animal['nicename'] = new_device.get('nicename', 'Unknown name')
+            if 'vendor' in new_device or 'vendor' not in animal:
+                animal['vendor'] = new_device.get('vendor', 'Unknown vendor')
+
+            for ip_type in ['ip', 'ip6']:
+                if ip_type in new_device:
+                    animal[ip_type] = new_device[ip_type]
+                    self.persistent_data['ip_to_mac'][str(new_device[ip_type])] = new_device['mac']
+
+            animal['dhcp_timestamp'] = time.time()
             
             if self.DEBUG:
                 print("\nparse_dhcp: finished updating animal using DHCP info\n\n")
@@ -1680,11 +1685,6 @@ rsn_pairwise=CCMP"""
         if self.DEBUG:
             print("in update dnsmasq")
             
-        if self.nmcli_installed == False and self.dnsmasq_pid == None and self.hostapd_installed == True:
-            print("update_dnsmasq: no dnsmasq PID!")
-            # https://serverfault.com/questions/723292/dnsmasq-doesnt-automatically-reload-when-entry-is-added-to-etc-hosts
-            return
-        
         try:
             hosts_data = ""
             for domain in self.persistent_data['master_blocklist']:
@@ -1697,7 +1697,11 @@ rsn_pairwise=CCMP"""
                 if self.DEBUG:
                     print("update_dnsmasq: saved: " + str(len(self.persistent_data['master_blocklist'])) + "master_blocklist hosts file: " + str(self.master_blocklist_file_path))
 
-            os.system("sudo kill -s HUP $(pidof dnsmasq)")
+            if self.nmcli_installed == False and self.dnsmasq_pid == None and self.hostapd_installed == True:
+                print("update_dnsmasq: no dnsmasq PID! Hosts file was updated, but dnsmasq was not reloaded.")
+            else:
+                # https://serverfault.com/questions/723292/dnsmasq-doesnt-automatically-reload-when-entry-is-added-to-etc-hosts
+                os.system("sudo kill -s HUP $(pidof dnsmasq)")
 
         except Exception as ex:
             print("caught error in update_dnsmasq: ", ex)
@@ -1710,20 +1714,24 @@ rsn_pairwise=CCMP"""
             print("in update_blocklists")
         try:
             self.persistent_data['last_trackers_update_time'] = int(time.time())
+            self.should_save = True
 
             # Steve Black blocklist
-            r = requests.get('https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts')
-            #print(str(r.text))
-            if len(r.text > 1000):
-                with open(self.steven_black_blocklist_file_path, 'w') as f:
-                    f.write(r.text)
-                    
-                    if self.DEBUG:
-                        print("update_blocklists: succesfully downloaded latest Steven Black blocklist")        
-                
-                if os.path.isfile(self.steven_black_blocklist_file_path):
-                    # Remove commented lines
-                    os.system("grep -o '^[^#]*' " + str(self.steven_black_blocklist_file_path) + " > " + str(self.steven_black_blocklist_file_path))
+            r = requests.get('https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts', timeout=30)
+            if r.status_code == 200 and len(r.text) > 1000:
+                # Write to a temporary file outside of the hosts directory first, as dnsmasq reads every file in that directory
+                temporary_file_path = os.path.join(self.data_dir_path, 'blocklist_download.tmp')
+                with open(temporary_file_path, 'w') as f:
+                    for line in r.text.splitlines():
+                        line = line.split('#')[0].rstrip() # remove comments
+                        if line:
+                            f.write(line + '\n')
+                os.replace(temporary_file_path, self.steven_black_blocklist_file_path)
+
+                if self.DEBUG:
+                    print("update_blocklists: succesfully downloaded latest Steven Black blocklist")
+
+                self.update_dnsmasq() # makes dnsmasq use the new list
                 
             
             else:
@@ -1880,20 +1888,15 @@ rsn_pairwise=CCMP"""
         if self.DEBUG:
             print("Saving to persistence data store at path: " + str(self.persistence_file_path))
             
+        # If the hotspot is disabled then the data was never loaded. In that case saving would wipe the existing data.
+        if 'animals' not in self.persistent_data:
+            return False
         try:
-            if not os.path.isfile(self.persistence_file_path):
-                open(self.persistence_file_path, 'a').close()
-                if self.DEBUG:
-                    print("Created an empty persistence file")
-            else:
-                if self.DEBUG:
-                    print("Persistence file existed. Will try to save to it.")
-
-            #with open(self.persistence_file_path) as f:
-                #if self.DEBUG:
-                #    print("saving persistent data: " + str(self.persistent_data))
-                #pretty = json.dumps(self.persistent_data, sort_keys=True, indent=4, separators=(',', ': '))
-            json.dump( self.persistent_data, open( self.persistence_file_path, 'w+' ), indent=4 )
+            # Write to a temporary file first, so that a crash can never leave behind a half-written file
+            temporary_file_path = self.persistence_file_path + '.tmp'
+            with open(temporary_file_path, 'w') as f:
+                json.dump(self.persistent_data, f, indent=4)
+            os.replace(temporary_file_path, self.persistence_file_path)
             if self.DEBUG:
                 print("save_persistent_data: DONE")
             return True

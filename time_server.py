@@ -111,6 +111,7 @@ while hz > 1:
         precision -= 1;
         hz >>= 1
 
+addr = ('unknown', 0) # so that there is always something to show in the log
 while True:
         try:
                 # receive the query

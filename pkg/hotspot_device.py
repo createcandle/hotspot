@@ -106,35 +106,6 @@ class HotspotDevice(Device):
                             },
                             0)
             """                 
-                                
-            #if self.adapter.DEBUG:
-            #    print("adding audio output property to Hotspot thing with list: " + str(audio_output_list))
-            """
-            self.properties["audio_output"] = HotspotProperty(
-                            self,
-                            "audio_output",
-                            {
-                                'title': "Audio output",
-                                'type': 'string',
-                                'enum': audio_output_list
-                            },
-                            str(self.adapter.persistent_data['audio_output']))
-                                
-            if self.adapter.sound_detection:
-                if self.adapter.DEBUG:
-                    print("adding sound detection property")
-                self.properties["sound_detected"] = HotspotProperty(
-                                self,
-                                "sound_detected",
-                                {
-                                    'title': "Sound detected",
-                                    'type': 'boolean',
-                                    'readOnly': True
-                                },
-                                False)
-            """
-                
-                                
         except Exception as ex:
             print("hotspot thing: caught error adding properties: " + str(ex))
         #print("Hotspot thing has been created")

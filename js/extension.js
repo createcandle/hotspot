@@ -282,14 +282,14 @@
 			document.getElementById('extension-hotspot-tab-button-timers').addEventListener('click', (event) => {
 				//console.log(event);
 				this.get_latest();
-				document.getElementById('extension-hotspot-content').classList = ['extension-hotspot-show-tab-timers'];
+				document.getElementById('extension-hotspot-content').className = 'extension-hotspot-show-tab-timers';
 			});
 			document.getElementById('extension-hotspot-tab-button-satellites').addEventListener('click', (event) => {
 				this.get_latest();
-				document.getElementById('extension-hotspot-content').classList = ['extension-hotspot-show-tab-satellites'];
+				document.getElementById('extension-hotspot-content').className = 'extension-hotspot-show-tab-satellites';
 			});
 			document.getElementById('extension-hotspot-tab-button-tutorial').addEventListener('click', (event) => {
-				document.getElementById('extension-hotspot-content').classList = ['extension-hotspot-show-tab-tutorial'];
+				document.getElementById('extension-hotspot-content').className = 'extension-hotspot-show-tab-tutorial';
 			});
 
             
@@ -421,9 +421,15 @@
 					}
                 }
                 
-                setTimeout(() => {
-                    console.log("attempting to get init data again after previous attemp failed 10 seconds ago");
-                    this.get_init_data();
+                clearTimeout(this.init_retry_timeout);
+                this.init_retry_timeout = setTimeout(() => {
+                	// Stop trying if the user has gone to another page
+                	if(location.pathname == '/extensions/hotspot'){
+                		if(this.debug){
+                			console.log("attempting to get init data again after previous attemp failed 10 seconds ago");
+                		}
+                		this.get_init_data();
+                	}
                 }, 10000);
                 
                 
@@ -1059,7 +1065,7 @@
         sort_items(type){
             //console.log("in sort_items. Type = " + type);
             const sortChildren = ({ container, childSelector, getScore }) => {
-              const items = [...container.querySelector(childSelector)];
+              const items = [...container.querySelectorAll(childSelector)];
 
               items
                 .sort((a, b) => getScore(b) - getScore(a))
@@ -1069,7 +1075,7 @@
             if(type == 'count'){
                 //console.log("sort type is count");
                 
-                document.querySelector('.extension-hotspot-domains').forEach(function(node) {
+                document.querySelectorAll('.extension-hotspot-domains').forEach(function(node) {
                     //console.log(node);
                     sortChildren({
                       container: node,

@@ -3,6 +3,7 @@
 
 
 import re
+import os
 import time
 import shutil
 import socket
@@ -91,13 +92,11 @@ def extract_ip(line):
         return None
 
 def extract_ip6(line):
-    ip6_addresses = re.findall(r'(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|::(?:[0-9a-fA-F]{1,4}:){0,6}[0-9a-fA-F]{1,4}|[0-9a-fA-F]{1,4}::(?:[0-9a-fA-F]{1,4}:){0,5}[0-9a-fA-F]{1,4}', str(line))
-    if len(ip6_addresses):
-        if valid_ip6(str(ip6_addresses[0])):
-            return str(ip6_addresses[0])
-        elif len(ip6_addresses[0]) and valid_ip6(str(ip_addresses[0][0])):
-            #print("extract_ip6: two layers deep")
-            return str(ip6_addresses[0][0])
+    ip6_addresses = re.findall(r'[0-9a-fA-F:]+', str(line))
+    for ip6_address in ip6_addresses:
+        for candidate in (ip6_address, ip6_address.strip(':')):
+            if valid_ip6(candidate):
+                return candidate
     return None
 
 def extract_any_ip(line):
@@ -142,9 +141,11 @@ def valid_any_ip(value):
 
 def valid_mac(mac):
     if isinstance(mac,str):
-        return mac.count(':') == 5 and \
-            all(0 <= int(num, 16) < 256 for num in mac.rstrip().split(':')) and \
-            not all(int(num, 16) == 255 for num in mac.rstrip().split(':'))
+        try:
+            parts = [int(num, 16) for num in mac.strip().split(':')]
+            return len(parts) == 6 and all(0 <= part < 256 for part in parts) and not all(part == 255 for part in parts)
+        except ValueError:
+            return False
     else:
         return False
 
@@ -240,7 +241,7 @@ def run_command_with_lines(command):
                 
         # This ensures the process has completed, AND sets the 'returncode' attr
         while p.poll() is None:                                                                                                                                        
-            sleep(.1) #Don't waste CPU-cycles
+            time.sleep(.1) #Don't waste CPU-cycles
         # Empty STDERR buffer
         err = p.stderr.read()
         if p.returncode == 0:

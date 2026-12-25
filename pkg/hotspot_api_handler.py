@@ -1,6 +1,7 @@
 """Hotspot API handler."""
 
 import os
+import sys
 import re
 import json
 import copy
@@ -101,7 +102,7 @@ class HotspotAPIHandler(APIHandler):
                     self.adapter.check_if_still_using_default_password()
                         
                     hotspot_enabled = False
-                    if os.path.exists('/boot/firmware/candle_hotspot.txt'):
+                    if os.path.isfile(str(self.adapter.boot_path) + '/candle_hotspot.txt'):
                         hotspot_enabled = True
                     self.hotspot_enabled = hotspot_enabled
                     
@@ -168,7 +169,7 @@ class HotspotAPIHandler(APIHandler):
                         print('ajax handling abort')
                     #print("self.persistent_data = " + str(self.persistent_data))
                     self.adapter.allow_launch = True
-                    self.adapter.seconds == 89
+                    self.adapter.seconds = 89
                     
                     return APIResponse(
                       status=200,
@@ -214,6 +215,10 @@ class HotspotAPIHandler(APIHandler):
                         print("permission mac = " + mac)
                     self.adapter.persistent_data['animals'][mac]['domains'][domain]['permission'] = permission
                     
+                    # The blocklist applies to all devices
+                    for device in list(self.adapter.persistent_data['animals'].values()):
+                        if domain in device.get('domains', {}):
+                            device['domains'][domain]['permission'] = permission
                     if permission == 'allowed' and domain in self.adapter.persistent_data['master_blocklist']:
                         if self.DEBUG:
                             print("- should remove domain from blocklist")
@@ -247,8 +252,14 @@ class HotspotAPIHandler(APIHandler):
                     
                     
                 elif action == 'remove_from_master_blocklist':
-                    self.adapter.persistent_data['master_blocklist'].remove(request.body['domain'])
+                    domain = str(request.body['domain'])
+                    if domain in self.adapter.persistent_data['master_blocklist']:
+                        self.adapter.persistent_data['master_blocklist'].remove(domain)
+                    for device in list(self.adapter.persistent_data['animals'].values()):
+                        if domain in device.get('domains', {}):
+                            device['domains'][domain]['permission'] = 'allowed'
                     #print("self.persistent_data['thing_settings'] = " + str(self.persistent_data['thing_settings'])) 
+                    self.adapter.update_dnsmasq()
                     self.adapter.save_persistent_data()
                      
                     return APIResponse(
@@ -261,8 +272,10 @@ class HotspotAPIHandler(APIHandler):
                     
                     
                 elif action == 'add_to_master_blocklist':
-                    self.adapter.persistent_data['master_blocklist'].append(request.body['domain'])
+                    if request.body['domain'] not in self.adapter.persistent_data['master_blocklist']:
+                        self.adapter.persistent_data['master_blocklist'].append(request.body['domain'])
                     #print("self.persistent_data['thing_settings'] = " + str(self.persistent_data['thing_settings'])) 
+                    self.adapter.update_dnsmasq()
                     self.adapter.save_persistent_data()
                      
                     return APIResponse(
